@@ -23,7 +23,7 @@ title: Hall-w-EV
 description: >- # this means to ignore newlines until "baseurl:"
   A UNO Q powered EV that can drive down the hall way
 baseurl: "/hall-w-EV"
-url: "tamadillo.github.io"
+url: "https://tamadillo.github.io"
 # twitter_username: jekyllrb
 # github_username:  jekyll
 
@@ -31,7 +31,9 @@ url: "tamadillo.github.io"
 timezone: Australia/Melbourne
 
 # Build settings
-theme: minima
+# Custom theme lives in _layouts/, _includes/, and assets/css/style.scss
+# (no theme gem — see https://jekyllrb.com/docs/themes/#creating-a-gem-based-theme
+# for why a plain repo-local theme is the simpler path for GitHub Pages)
 plugins:
   - jekyll-feed
 

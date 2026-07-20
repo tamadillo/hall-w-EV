@@ -1,0 +1,21 @@
+<header class="site-header">
+  <div class="wrap">
+    <a class="site-brand" href="{{ '/' | relative_url }}">
+      <svg class="brand-mark" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true">
+        <rect x="4" y="20" width="56" height="30" rx="4" fill="var(--rust)" stroke="var(--ink)" stroke-width="2"/>
+        <rect x="10" y="26" width="18" height="18" rx="9" fill="var(--ink)"/>
+        <circle cx="19" cy="35" r="6" fill="var(--eye)"/>
+        <rect x="36" y="26" width="18" height="18" rx="9" fill="var(--ink)"/>
+        <circle cx="45" cy="35" r="6" fill="var(--eye)"/>
+        <rect x="28" y="8" width="8" height="12" rx="2" fill="var(--steel)"/>
+        <circle cx="32" cy="6" r="4" fill="var(--amber)"/>
+      </svg>
+      <span class="brand-text">{{ site.title }}</span>
+    </a>
+    <nav class="site-nav">
+      <a href="{{ '/' | relative_url }}">Home</a>
+      <a href="{{ '/about/' | relative_url }}">About</a>
+      <a href="{{ '/feed.xml' | relative_url }}">Feed</a>
+    </nav>
+  </div>
+</header>
