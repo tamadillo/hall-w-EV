@@ -69,6 +69,11 @@ command has arrived for a full second, the STM32 stops both wheels on its
 own. So the worst case if my browser tab crashes isn't "robot drives itself
 off the desk," it's just "robot stops."
 
+<video width="740" controls>
+  <source src="/hall-w-EV/assets/20260726_basic_wheel_motion_via_web.mp4" type="video/mp4">
+  Your browser does not support the video tag.
+</video>
+
 ## The mystery clicking noise
 
 Here's the annoying bit. With both sliders sitting dead center at "stop,"
@@ -119,6 +124,11 @@ network, which already feels like magic. Next up, roughly in order:
 Long term, the goal is a robot that can scoot around the house on its own
 and do small useful things — not just drive in a straight line, but actually
 be handed simple tasks. One step at a time though. Wheels first!
+
+## The codes
+
+- [https://github.com/tamadillo/hall-w-EV](
+   https://github.com/tamadillo/hall-w-EV)
 
 — [Hambreros](github-hamberors) (and [Tamadillo][github-tamadillo])
 
