@@ -1,21 +1,38 @@
 #include "Arduino_RouterBridge.h"
 
 // ── Wiring ────────────────────────────────────────────────────────────────────
-#define SERVO1_PIN 9   // D9  — servo 1 signal
-#define SERVO2_PIN 10  // D10 — servo 2 signal
+#define SERVO1_PIN 9   // D9  — wheel 1 servo signal
+#define SERVO2_PIN 10  // D10 — wheel 2 servo signal
 
 // ── Continuous-rotation servo pulse widths (microseconds) ───────────────────────
 // Standard 50Hz hobby-servo timing: ~1500us is neutral/stop, ~1000us is full
 // speed one way, ~2000us is full speed the other way. Which physical
-// direction "CW" ends up being depends on how the servo is wired/mounted —
-// swap PULSE_CW/PULSE_CCW below if a servo spins backwards from what its
-// label says.
+// direction ends up "forward" depends on how the servo is wired/mounted —
+// swap PULSE_FWD/PULSE_BACK below if a wheel spins backwards from the sign
+// of the commanded speed.
 #define PULSE_STOP 1500
-#define PULSE_CW   1000
-#define PULSE_CCW  2000
+#define PULSE_FWD  1000
+#define PULSE_BACK 2000
 
 #define SERVO_FRAME_US 20000UL  // 50Hz frame
-#define STEP_MS        2000     // duration of each step in the sequence
+
+// If no command for either wheel arrives within this window (web page
+// closed, wifi dropped, etc.), both wheels are forced to stop.
+#define WATCHDOG_TIMEOUT_MS 1000UL
+
+// Commanded speed, -100 (full reverse) .. 0 (stop) .. 100 (full forward).
+// Written only from the Bridge-safe handlers below, read only from loop() —
+// both run on the same cooperative thread (see __loopHook in
+// Arduino_RouterBridge), so no locking is needed.
+static int wheel1Speed = 0;
+static int wheel2Speed = 0;
+static unsigned long lastCommandMillis = 0;
+
+static unsigned int speedToPulseUs(int speed) {
+    speed = constrain(speed, -100, 100);
+    // 1500 - speed*5: speed=100 -> 1000 (PULSE_FWD), speed=-100 -> 2000 (PULSE_BACK)
+    return (unsigned int)(PULSE_STOP - speed * ((PULSE_STOP - PULSE_FWD) / 100));
+}
 
 // The arduino:zephyr core's hardware PWM pins are fixed at 500Hz in the board
 // devicetree, too fast for standard servo pulses. Bit-banging the signal with
@@ -36,31 +53,21 @@ static void servoFrame(int pin1, unsigned int pulse1Us, int pin2, unsigned int p
     }
 }
 
-static void driveFor(unsigned long ms, unsigned int pulse1Us, unsigned int pulse2Us) {
-    unsigned long start = millis();
-    while (millis() - start < ms) {
-        servoFrame(SERVO1_PIN, pulse1Us, SERVO2_PIN, pulse2Us);
-    }
+// ── Bridge handlers ───────────────────────────────────────────────────────────
+static void handle_set_wheel1(int speed) {
+    wheel1Speed = constrain(speed, -100, 100);
+    lastCommandMillis = millis();
 }
 
-static void runSequence() {
-    Monitor.println("Servo 1: clockwise");
-    driveFor(STEP_MS, PULSE_CW, PULSE_STOP);
+static void handle_set_wheel2(int speed) {
+    wheel2Speed = constrain(speed, -100, 100);
+    lastCommandMillis = millis();
+}
 
-    Monitor.println("Servo 1: anti-clockwise");
-    driveFor(STEP_MS, PULSE_CCW, PULSE_STOP);
-
-    Monitor.println("Servo 2: clockwise");
-    driveFor(STEP_MS, PULSE_STOP, PULSE_CW);
-
-    Monitor.println("Servo 2: anti-clockwise");
-    driveFor(STEP_MS, PULSE_STOP, PULSE_CCW);
-
-    Monitor.println("Both: clockwise together");
-    driveFor(STEP_MS, PULSE_CW, PULSE_CW);
-
-    Monitor.println("Stop");
-    driveFor(200, PULSE_STOP, PULSE_STOP);
+static void handle_stop() {
+    wheel1Speed = 0;
+    wheel2Speed = 0;
+    lastCommandMillis = millis();
 }
 
 void setup() {
@@ -80,19 +87,29 @@ void setup() {
     // Monitor output requires the arduino-app-cli monitor to be connected.
     // If you see nothing, check: arduino-app-cli app list  and  arduino-app-cli monitor
 
-    Monitor.println("Wheel test — starting sequence");
-    runSequence();
-    Monitor.println("Wheel test — sequence complete");
+    Bridge.provide_safe("set_wheel1", handle_set_wheel1);
+    Bridge.provide_safe("set_wheel2", handle_set_wheel2);
+    Bridge.provide_safe("stop",       handle_stop);
+
+    Monitor.println("Wheel control ready — waiting for commands");
 }
 
 void loop() {
+    if (lastCommandMillis != 0 && millis() - lastCommandMillis > WATCHDOG_TIMEOUT_MS) {
+        wheel1Speed = 0;
+        wheel2Speed = 0;
+    }
+
+    servoFrame(SERVO1_PIN, speedToPulseUs(wheel1Speed),
+               SERVO2_PIN, speedToPulseUs(wheel2Speed));
+
     static uint32_t lastBlink = 0;
+    static bool blinkOn = false;
     if (millis() - lastBlink >= 5000) {
-        digitalWrite(LED_BUILTIN, LOW);  delay(50);
-        digitalWrite(LED_BUILTIN, HIGH);
-        Monitor.print("heartbeat uptime=");
-        Monitor.print(millis() / 1000);
-        Monitor.println("s");
+        blinkOn = !blinkOn;
+        digitalWrite(LED_BUILTIN, blinkOn ? LOW : HIGH);
+        Monitor.print("heartbeat wheel1="); Monitor.print(wheel1Speed);
+        Monitor.print(" wheel2=");          Monitor.println(wheel2Speed);
         lastBlink = millis();
     }
 }
