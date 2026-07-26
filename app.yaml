@@ -1,0 +1,4 @@
+name: wheel-test
+icon: 🛞
+ports: [8080]
+bricks: []
