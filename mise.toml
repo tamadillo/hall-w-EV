@@ -52,3 +52,24 @@ run = [
   ssh pollyanna 'arduino-app-cli app stop /home/arduino/ArduinoApps/hall-w-ev'
   """
 ]
+
+[tasks."syslog:pollyanna"]
+description = "System log the pollyanna"
+run = [
+  "ssh pollyanna 'journalctl -f'", # could do it by user? -u arduino-app.service'",
+]
+
+[tasks."mcu-console-log:pollyanna"]
+description = "MCU console log"
+run = [
+  "ssh pollyanna 'cd /home/arduino/ArduinoApps/hall-w-ev && arduino-app-cli monitor'"
+]
+
+# arduino-app-cli app list
+[tasks."set-start-on-reboot:pollyanna"]
+description = "Make hall-w-ev on pollyanna survive a reboot"
+run = "ssh pollyanna 'arduino-app-cli properties set default user:hall-w-ev'"
+
+[tasks."unset-start-on-reboot:pollyanna"]
+description = "Stop hall-w-ev on pollyanna auto-starting after a reboot"
+run = "ssh pollyanna 'arduino-app-cli properties set default none'"

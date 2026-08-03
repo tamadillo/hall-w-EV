@@ -5,6 +5,8 @@ import time
 from flask import Flask, jsonify, request, send_from_directory
 from arduino.app_utils import App, Bridge
 
+import sounds
+
 WEB_PORT   = 8080
 STATIC_DIR = os.path.join(os.path.dirname(__file__), 'static')
 
@@ -42,6 +44,62 @@ def stop_all():
     wheel_speeds[1] = 0
     wheel_speeds[2] = 0
     return jsonify({'ok': True})
+
+# ── Sound system (played on this Linux side, over a USB speaker) ────────────
+
+@web.route('/api/sounds')
+def list_sounds():
+    return jsonify({
+        'effects': list(sounds.EFFECTS.keys()),
+        'announcements': list(sounds.ANNOUNCEMENTS.keys()),
+    })
+
+@web.route('/api/sound/<key>', methods=['POST'])
+def play_sound(key):
+    ok, error = sounds.play_effect(key)
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 404)
+
+@web.route('/api/siren', methods=['POST'])
+def play_siren():
+    ok, error = sounds.play_siren()
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 500)
+
+@web.route('/api/ausalert', methods=['POST'])
+def play_ausalert():
+    ok, error = sounds.play_ausalert()
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 500)
+
+@web.route('/api/announce/<key>', methods=['POST'])
+def play_announcement(key):
+    ok, error = sounds.play_announcement(key)
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 404)
+
+@web.route('/api/speak', methods=['POST'])
+def speak_text():
+    text = (request.get_json(silent=True) or {}).get('text', '')
+    if not text.strip():
+        return jsonify({'ok': False, 'error': 'text required'}), 400
+    ok, error = sounds.speak(text)
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 500)
+
+@web.route('/api/silence', methods=['POST'])
+def silence_all():
+    sounds.silence_all()
+    return jsonify({'ok': True})
+
+@web.route('/api/volume', methods=['GET', 'POST'])
+def volume():
+    if request.method == 'POST':
+        percent = (request.get_json(silent=True) or {}).get('percent')
+        if percent is None:
+            return jsonify({'ok': False, 'error': 'percent required'}), 400
+        ok, error = sounds.set_volume(percent)
+        return jsonify({'ok': ok, 'error': error}), (200 if ok else 500)
+
+    percent, error = sounds.get_volume()
+    if percent is None:
+        return jsonify({'ok': False, 'error': error}), 500
+    return jsonify({'ok': True, 'percent': percent})
 
 threading.Thread(
     target=lambda: web.run(host='0.0.0.0', port=WEB_PORT, debug=False,

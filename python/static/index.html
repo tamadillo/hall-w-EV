@@ -168,6 +168,107 @@
     .readout.back { color: var(--amber); }
     .readout.stop { color: var(--sand-dark); }
 
+    /* ---- Sound system crate ----------------------------------------------- */
+    .crate-title {
+      font-family: var(--font-head); font-size: 1.1rem; margin: 0 0 16px; color: var(--ink);
+      text-align: center;
+    }
+    .crate-subtitle {
+      font-family: var(--font-readout); font-size: 1.1rem; color: var(--rust-dark);
+      letter-spacing: 1px; text-transform: uppercase; margin: 20px 0 10px;
+      border-bottom: 2px dashed var(--sand-dark); padding-bottom: 4px;
+    }
+
+    .volume-row {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 18px;
+    }
+    .volume-icon { font-size: 1.2rem; }
+    #volumeSlider {
+      flex: 1; height: 28px;
+      -webkit-appearance: none; appearance: none; background: transparent;
+    }
+    #volumeSlider::-webkit-slider-runnable-track {
+      height: 8px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--solar) 0%, var(--amber) 70%, var(--rust) 100%);
+      border: 1px solid var(--ink);
+    }
+    #volumeSlider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 24px; height: 24px; margin-top: -9px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, var(--eye), var(--amber) 70%);
+      border: 2px solid var(--ink);
+    }
+    #volumeSlider::-moz-range-track {
+      height: 8px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--solar) 0%, var(--amber) 70%, var(--rust) 100%);
+      border: 1px solid var(--ink);
+    }
+    #volumeSlider::-moz-range-thumb {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, var(--eye), var(--amber) 70%);
+      border: 2px solid var(--ink);
+    }
+    #volumeReadout {
+      font-family: var(--font-readout); font-size: 1.2rem; color: var(--rust-dark);
+      min-width: 3.2rem; text-align: right;
+    }
+
+    .sound-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .fx-btn {
+      font-family: var(--font-body); font-size: 0.9rem; font-weight: 600;
+      padding: 12px 8px; color: var(--sand);
+      background: var(--steel); border: 2px solid var(--ink); border-radius: 6px;
+      cursor: pointer;
+    }
+    .fx-btn:active { background: var(--ink); }
+
+    .siren-row { display: flex; gap: 10px; margin-top: 16px; }
+    .hazard-btn {
+      flex: 1; padding: 1rem 0.5rem; font-family: var(--font-head); font-weight: 700;
+      font-size: 0.95rem; color: var(--sand); text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+      background: repeating-linear-gradient(45deg,
+        var(--amber) 0px, var(--amber) 10px, var(--ink) 10px, var(--ink) 20px);
+      border: 3px solid var(--ink); border-radius: 8px; cursor: pointer;
+    }
+    .hazard-btn:active { filter: brightness(0.85); }
+
+    .announce-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .announce-btn {
+      flex: 1; min-width: 120px; padding: 10px; font-family: var(--font-body);
+      font-weight: 600; font-size: 0.88rem; color: var(--sand);
+      background: var(--rust-dark); border: 2px solid var(--ink);
+      border-radius: 6px; cursor: pointer;
+    }
+    .announce-btn:active { background: var(--ink); }
+
+    #shutUp {
+      width: 100%; margin-top: 16px; padding: 0.9rem; font-family: var(--font-head);
+      font-weight: 700; font-size: 1.05rem; color: var(--sand);
+      background: var(--ink); border: 3px solid var(--rust-dark); border-radius: 8px;
+      cursor: pointer;
+    }
+    #shutUp:active { background: var(--rust-dark); }
+
+    .sound-error {
+      margin-top: 12px; padding: 8px 12px; border-radius: 4px;
+      background: var(--ink); border: 1px solid var(--rust);
+      color: var(--eye); font-family: var(--font-readout); font-size: 1.05rem;
+      letter-spacing: 0.3px; word-break: break-word;
+    }
+    .sound-error::before { content: "⚠ "; }
+
+    .speak-row { display: flex; gap: 8px; }
+    #speakText {
+      flex: 1; padding: 10px; font-family: var(--font-body); font-size: 0.95rem;
+      border: 2px solid var(--steel); border-radius: 6px; background: var(--sand);
+      color: var(--ink); min-width: 0;
+    }
+    #speakBtn {
+      padding: 10px 16px; font-family: var(--font-head); font-weight: 700;
+      color: var(--sand); background: var(--solar); border: 2px solid var(--ink);
+      border-radius: 6px; cursor: pointer;
+    }
+
     /* ---- Stop button: hazard switch --------------------------------------- */
     #stopAll {
       width: 100%; padding: 1.1rem; font-family: var(--font-head); font-weight: 700;
@@ -254,6 +355,48 @@
 
       <button id="stopAll">⛔ STOP ALL</button>
       <p class="hint">Drag up = forward, down = backward. Release springs back to stop.</p>
+
+      <div class="crate">
+        <h2 class="crate-title">📻 Sound System</h2>
+
+        <div class="volume-row">
+          <span class="volume-icon">🔊</span>
+          <input type="range" id="volumeSlider" min="0" max="100" value="70">
+          <span id="volumeReadout">--%</span>
+        </div>
+
+        <div class="sound-grid">
+          <button class="fx-btn" data-key="gun_reload">Reload</button>
+          <button class="fx-btn" data-key="gun_load_shoot">Load &amp; Shoot</button>
+          <button class="fx-btn" data-key="gun_reload_multi">Reload (Multi)</button>
+          <button class="fx-btn" data-key="laser_charge">Laser Charge</button>
+          <button class="fx-btn" data-key="laser_ping">Laser Ping</button>
+          <button class="fx-btn" data-key="laser_shot">Laser Shot</button>
+          <button class="fx-btn" data-key="radar">Radar</button>
+          <button class="fx-btn" data-key="sonar">Sonar</button>
+        </div>
+
+        <div class="siren-row">
+          <button id="sirenBtn" class="hazard-btn">🚨 Air Raid Siren</button>
+          <button id="ausalertBtn" class="hazard-btn">📢 AusAlert Tone</button>
+        </div>
+
+        <h3 class="crate-subtitle">Announcements</h3>
+        <div class="announce-row">
+          <button class="announce-btn" data-key="lockdown">Lockdown</button>
+          <button class="announce-btn" data-key="shelter">Shelter in Place</button>
+          <button class="announce-btn" data-key="all_clear">All Clear</button>
+        </div>
+
+        <h3 class="crate-subtitle">Custom Announcement</h3>
+        <div class="speak-row">
+          <input type="text" id="speakText" placeholder="Type something for the robot to say…" maxlength="300">
+          <button id="speakBtn">SPEAK</button>
+        </div>
+
+        <button id="shutUp">🔇 SHUT UP (stop all sounds)</button>
+        <div class="sound-error" id="soundError" hidden></div>
+      </div>
     </div>
   </main>
 
@@ -341,6 +484,80 @@
 
     setupWheel(1);
     setupWheel(2);
+
+    function showSoundError(message) {
+      const el = document.getElementById('soundError');
+      if (!message) { el.hidden = true; return; }
+      el.hidden = false;
+      el.textContent = message;
+    }
+
+    // Every sound endpoint returns {ok, error} — surface a failure right on
+    // the page (missing binary, bad file, ALSA error) instead of it just
+    // silently not playing with no way to tell why.
+    function soundPost(path, opts) {
+      fetch(path, { method: 'POST', ...opts })
+        .then(r => r.json().catch(() => ({ ok: r.ok, error: null })).then(data => {
+          setConnected(true);
+          showSoundError(data.ok ? null : (data.error || `${path} failed`));
+        }))
+        .catch(() => setConnected(false));
+    }
+
+    document.querySelectorAll('.fx-btn').forEach(btn => {
+      btn.addEventListener('click', () => soundPost(`/api/sound/${btn.dataset.key}`));
+    });
+    document.querySelectorAll('.announce-btn').forEach(btn => {
+      btn.addEventListener('click', () => soundPost(`/api/announce/${btn.dataset.key}`));
+    });
+    document.getElementById('sirenBtn').addEventListener('click', () => soundPost('/api/siren'));
+    document.getElementById('ausalertBtn').addEventListener('click', () => soundPost('/api/ausalert'));
+
+    document.getElementById('speakBtn').addEventListener('click', () => {
+      const input = document.getElementById('speakText');
+      const text = input.value.trim();
+      if (!text) return;
+      soundPost('/api/speak', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+    });
+
+    document.getElementById('shutUp').addEventListener('click', () => {
+      showSoundError(null);
+      fetch('/api/silence', { method: 'POST' })
+        .then(() => setConnected(true)).catch(() => setConnected(false));
+    });
+
+    // Volume controls the board's PCM mixer directly, so it affects every
+    // sound (effects, siren, AusAlert, TTS) equally. Live-update the label
+    // while dragging, but only push the actual amixer change on release.
+    const volumeSlider  = document.getElementById('volumeSlider');
+    const volumeReadout = document.getElementById('volumeReadout');
+
+    volumeSlider.addEventListener('input', () => {
+      volumeReadout.textContent = `${volumeSlider.value}%`;
+    });
+    volumeSlider.addEventListener('change', () => {
+      const percent = parseInt(volumeSlider.value, 10);
+      fetch('/api/volume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ percent }),
+      }).then(r => r.json()).then(data => {
+        setConnected(true);
+        showSoundError(data.ok ? null : (data.error || 'volume change failed'));
+      }).catch(() => setConnected(false));
+    });
+
+    fetch('/api/volume').then(r => r.json()).then(data => {
+      if (data.ok) {
+        volumeSlider.value = data.percent;
+        volumeReadout.textContent = `${data.percent}%`;
+      } else {
+        showSoundError(data.error);
+      }
+    }).catch(() => setConnected(false));
 
     setInterval(() => {
       fetch('/health').then(r => setConnected(r.ok)).catch(() => setConnected(false));

@@ -45,6 +45,195 @@
    navigate the hallway bend autonomously. Coolest outcome, most likely to eat
    your whole week's budget.
 
+## Mon 3 Aug 2026
+
+- gave up on the pantogram, realised that it would actually be problematic as
+  the camera would move around too much
+- inspired by Australia's AusAlert, it would be cool if the Hall-w-EV could make
+  some sounds
+
+> Australia’s national AusAlert (Oz Alert) emergency warning system emits an
+> audio attention signal consisting of two frequencies transmitted
+> simultaneously: 853 Hz and 960 Hz. This specific discordant tone pattern is
+> standard for cell-broadcast emergency systems internationally.When an
+> emergency alert is triggered, the alert has the following properties:Tone
+> Pattern: One long tone for 2 seconds, followed by two short tones of 1 second
+> each, with half-second intervals.Duration: The siren plays for approximately
+> 10 seconds.
+
+- Air Raid sirenes are also cool
+
+**Here's how I designed my own 3D Printed Air Raid Siren - Honest Brothers**
+
+[![
+  Here's how I designed my own 3D Printed Air Raid Siren - Honest Brothers
+](http://img.youtube.com/vi/XbA_2SBETDA/0.jpg)](https://youtu.be/XbA_2SBETDA)
+
+- https://www.thingiverse.com/thing:6148365/files
+
+and Giant Voice systems prompts would also be cool.
+
+Some insipiration from [Naval Station Great Lakes Giant Voice Update 2023](
+https://www.dvidshub.net/video/878823/naval-station-great-lakes-giant-voice-update-2023)
+
+script ideas:
+
+> **Lockdown is in place**
+>
+> Remain calm. Follow instructions of officialls. Seek refuge. Lock the doors
+> and windows. Barricade the door. Turn off all lilghts. Silence phones and
+> remain quiet.
+>
+> **Shelter in place**
+>
+> Chemical, biological or radiological contamination may have been released into
+> the environment
+>
+> Get inside. Bring your loved ones, your emergency supplies, and when possible,
+> your pets. Find a safe spot in this location. THe exact spot will depend on
+> the type of emergency.
+>
+> **All Clear**
+>
+> All clear will be sounded when it has been determined that the area is safe
+> for people to leave shelter-in-place and lockdown conditions.
+>
+> Stay put in your secured location until all clear has been sounded. Do not
+> permit entry or exit to anyone until the "all clear" has been given by
+> official personnel.
+
+Built out the sound system (`python/sounds.py`) — mp3 effects via `mpg123`,
+the siren/AusAlert tones synthesized as WAV with nothing but stdlib
+`wave`/`math`, announcements via `espeak-ng`. Ran into two real on-device
+issues while wiring it up, and one wrong theory along the way:
+
+**First issue: volume.** Nothing played at all — effects and TTS looked
+completely dead, while the synthesized siren/AusAlert (via `aplay`) worked
+fine. Turned out the board's PCM level was just too low/muted by default:
+
+```sh
+ssh pollyanna
+amixer scontrols          # list available mixer controls, e.g.:
+                           #   Simple mixer control 'PCM',0
+amixer sset 'PCM',0 100%   # actually got sound out of the speaker
+```
+
+100% turned out to be uncomfortably loud for some sounds, so rather than
+hardcode a level, the web page now has a volume slider hitting a new
+`GET/POST /api/volume` route, which shells out to `amixer sget/sset 'PCM',0`.
+
+**Second issue: `mpg123`/`espeak-ng` genuinely weren't there.** After the
+volume fix, `aplay`-based sounds worked but effects (`mpg123`) and
+announcements (`espeak-ng`) still didn't — and `which mpg123 espeak-ng`
+found nothing, even though `sudo apt-get install` on the board claimed to
+install them. Root cause: the Python app runs inside a Docker container
+(`docker ps` → `hall-w-ev-main-1`, image `ghcr.io/arduino/app-bricks/
+python-apps-base`), so `apt-get` over a plain `ssh` lands on the host, not in
+the container `main.py` actually runs in — same pattern as green-brain's
+`docker exec green-brain-in_app_new-main-1 ...` calls. Confirmed with:
+
+```sh
+ssh pollyanna 'docker exec hall-w-ev-main-1 which mpg123 espeak-ng aplay'
+# only aplay resolves — the base image ships that, not the other two
+ssh pollyanna 'docker exec hall-w-ev-main-1 cat /run.sh'
+# only auto-installs Python deps (requirements.txt / bricks) — no apt hook
+```
+
+Since `mpg123` was only there to decode .mp3, and `aplay` already worked,
+the effects in `python/static/sound_effects/` got converted to `.wav`
+(via `ffmpeg`, once) and are now played with `aplay` too — that drops
+`mpg123` as a dependency entirely rather than working around it.
+`espeak-ng` can't be avoided the same way (TTS genuinely needs a real
+engine), so for now it has to be installed into the running container by
+hand:
+
+```sh
+ssh pollyanna 'docker exec hall-w-ev-main-1 apt-get update'
+ssh pollyanna 'docker exec hall-w-ev-main-1 apt-get install -y espeak-ng'
+```
+
+Confirmed this survives a plain container stop/start, but **not** a fresh
+`mise run upload` (which appears to recreate the container from the base
+image) — so this needs re-running after every fresh deploy until a proper
+apt-packages mechanism turns up (nothing in `/run.sh` currently supports
+one). Tested directly on the board, bypassing the web app entirely — useful
+for isolating "is this the app's fault or the board's":
+
+```sh
+espeak-ng "hello"                                       # simplest smoke test
+espeak-ng --stdout -v en-us+m3 -s 150 "hello" | aplay -q # exactly what sounds.py does
+```
+
+**Multiple presses could stack sounds.** Mashing the siren/AusAlert/announce
+buttons queued up overlapping copies instead of restarting cleanly. Fixed by
+tracking the currently-running process per "channel" (siren/ausalert/tts)
+and killing the previous one before starting a new one — see `_active` /
+`_replace_channel` in `sounds.py`. Also added a SHUT UP button
+(`/api/silence`) that `pkill`s `aplay`/`espeak-ng` outright, for "stop
+literally everything right now."
+
+**Detour: looked at Arduino's own neural TTS brick instead of espeak-ng.**
+Found `arduino.app_bricks.tts.TextToSpeech` (piper-tts/melo-tts, way better
+voice quality) already importable inside our container — but instantiating
+it failed trying to reach a companion service (`audio-analytics-runner`,
+from `requires_services: ["arduino:genie_audio"]` in its `brick_config.yaml`)
+that isn't running, since `arduino:tts` isn't declared in our `app.yaml`'s
+`bricks: []`. Chased it further by checking Arduino's own model manifest
+(`models/models-list.yaml` in [arduino/app-bricks-py](
+https://github.com/arduino/app-bricks-py)) — every published TTS model
+(`melo-tts-en/es/zh`, `pipertts_en/de/it`) is `supported_boards:
+["ventunoq"]` only, compiled for that board's Qualcomm QCS8275 NPU. No
+`unoq` variant exists at all — genuine hardware dead end, not a config gap.
+`espeak-ng` stays the real answer here.
+
+Also confirmed, while poking around the same brick system, that
+`arduino.app_peripherals.speaker.Speaker.play_wav()` plays a WAV file
+directly from Python with zero subprocess/PATH involved — worth switching
+`sounds.py`'s effects/siren/AusAlert playback to that instead of shelling
+out to `aplay`, as a follow-up (not done yet).
+
+**Finally got espeak-ng installed.** `apt-get install -y espeak-ng` inside
+the container failed with unmet dependencies (`libegl1`/`libgbm1` — an
+unrelated pre-existing broken mesa/graphics dependency chain in the base
+image that any real dependency resolution surfaces). Fix was:
+
+```sh
+ssh pollyanna 'docker exec -u root hall-w-ev-main-1 apt-get update'
+ssh pollyanna 'docker exec -u root hall-w-ev-main-1 apt-get -y --fix-broken install'
+ssh pollyanna 'docker exec -u root hall-w-ev-main-1 apt-get install -y espeak-ng'
+```
+
+(`-u root` because `docker exec` otherwise runs as the container's non-root
+default user, which can't write `/var/lib/apt/lists/partial`.) Confirmed
+working end-to-end afterwards via the real deployed API — effects, siren,
+AusAlert, announcements, custom TTS, and volume all returned `{"ok": true}`
+hitting `http://localhost:8080/...` directly on the board.
+
+## Fri 31 Jul 2026
+
+looking at ways to balance the platform. A bit inspired by a train pantogram
+
+- train like pantograms
+  - [https://mostwiedzy.pl/en/open-research-data/measurements-of-raising-of-160ec-pantograph-type,521110746546931-0](
+    https://mostwiedzy.pl/en/open-research-data/measurements-of-raising-of-160ec-pantograph-type,521110746546931-0)
+  - [https://www.sciencedirect.com/topics/engineering/pantograph](
+    https://www.sciencedirect.com/topics/engineering/pantograph)
+
+- paper on autonomous dog legs and pantograms
+  - [https://www.researchgate.net/publication/381669721_A_Review_of_Quadruped_Robots_Structure_Control_and_Autonomous_Motion](
+    https://www.researchgate.net/publication/381669721_A_Review_of_Quadruped_Robots_Structure_Control_and_Autonomous_Motion)
+
+- and there is a similarity to the Wavego, 12 DOF Bionic Dog-like Robot which is
+  one of the prizes
+  - [https://www.waveshare.com/wavego.htm](
+    https://www.waveshare.com/wavego.htm)
+  - [https://github.com/waveshareteam/WAVEGO_Pro](
+    https://github.com/waveshareteam/WAVEGO_Pro)
+
+## Sun 26 Jul 2026
+
+Got basic motion and web control working - forum post 1
+
 ## Mon 20 Jul 2026
 
 ### Blog setup

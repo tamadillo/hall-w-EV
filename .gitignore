@@ -1,0 +1,8 @@
+# ignore app cache folder
+.cache/
+
+# synthesized siren/AusAlert WAVs, generated on first play and cached
+python/.generated_audio/
+
+__pycache__/
+*.pyc
