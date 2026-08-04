@@ -1,38 +1,35 @@
 """
 Sound playback for the UNO Q's Linux/MPU side, over a USB speaker.
 
-Everything here shells out to small system audio tools rather than pulling in
-a Python audio stack — appropriate for an embedded board:
+Playback goes through `arduino.app_peripherals.speaker.Speaker` — the
+framework's own native audio API, confirmed already bundled in the
+`python-apps-base` app-brick container this app runs in (see WORK_LOG.md).
+No subprocess, no PATH, no missing-binary surprises for actual audio output.
 
-  - `aplay` (alsa-utils) plays the effects in static/sound_effects/ *and* the
-    WAV files we synthesize below (siren/AusAlert) — one playback path for
-    everything, see below for why.
-  - `espeak-ng` does text-to-speech, piped into `aplay` rather than talking to
-    the audio device on its own (again, one playback path for everything).
+We stream in small chunks via `Speaker.start()/.play()/.stop()` rather than
+the simpler one-shot `Speaker.play_wav()`, specifically so playback can be
+cancelled mid-stream (checking a `threading.Event` between chunks) — needed
+for "pressing siren again restarts it" and the SHUT UP button. See
+`_stream_pcm` / `_play_pcm_now` below.
 
-This app runs inside the `python-apps-base` app-brick container (see
-`docker ps` on the board — something like `ghcr.io/arduino/app-bricks/
-python-apps-base`), which ships `aplay` out of the box but *not* `mpg123` or
-`espeak-ng`. Its /run.sh only auto-installs Python packages (pip via
-requirements.txt) — there's no equivalent hook for extra system/apt
-packages, so anything beyond the base image has to be `docker exec`'d in by
-hand, and (as far as we've found) does not survive a fresh redeploy. See
-WORK_LOG.md for the full story.
+Two things still can't avoid a system dependency:
 
-Sound effects were originally .mp3 and played via `mpg123`, but that made
-mpg123 a hard system dependency for zero benefit — they're now shipped as
-.wav (converted once with ffmpeg) and played with `aplay`, which was already
-guaranteed to be present. That leaves espeak-ng as the only extra system
-package that still needs manual installing on the board:
+  - `espeak-ng` does text-to-speech. We looked at Arduino's own neural TTS
+    brick (`arduino:tts`, piper-tts/melo-tts) instead, but its published
+    models are all `supported_boards: ["ventunoq"]` — compiled for that
+    board's Qualcomm QCS8275 NPU, no `unoq` variant exists. Genuine hardware
+    dead end, not a config gap. espeak-ng only does the text→WAV synthesis
+    step now (a quick blocking subprocess call) — playback of the result
+    goes through Speaker like everything else.
+  - `av` (PyAV) decodes the cruising-music MP3 frame-by-frame for streaming
+    playback, so we never have to pre-convert a multi-minute song into a
+    giant on-disk WAV. It ships prebuilt manylinux wheels (no compiler/ffmpeg
+    binary needed on the board) — see requirements.txt.
 
-  ssh pollyanna 'docker exec hall-w-ev-main-1 apt-get update && \\
-                 docker exec hall-w-ev-main-1 apt-get install -y espeak-ng'
-
-espeak-ng was picked over heavier TTS options (festival, pico2wave) because
-it's tiny and has no network/model dependency — and its flat robotic voice
-happens to suit a PA/"Giant Voice" announcement aesthetic rather than
-fighting it. "en-us+m3" is a deeper male variant that reads a bit more like a
-PA system than the default voice — try "+m7" or "+f3" for other flavours.
+espeak-ng needs installing into the running container by hand (see
+WORK_LOG.md for the exact commands and the apt gotchas) — `python/
+requirements.txt`'s `av` gets installed automatically by the base image's
+own /run.sh, same as any other pip dependency.
 """
 
 import math
@@ -43,15 +40,26 @@ import struct
 import subprocess
 import threading
 import wave
+from io import BytesIO
+
+import numpy as np
+from arduino.app_peripherals.speaker import Speaker
+
+try:
+    import av
+except ImportError:
+    av = None
 
 SOUND_DIR     = os.path.join(os.path.dirname(__file__), 'static', 'sound_effects')
+MUSIC_DIR     = os.path.join(os.path.dirname(__file__), 'static', 'music')
 GENERATED_DIR = os.path.join(os.path.dirname(__file__), '.generated_audio')
 SAMPLE_RATE   = 22050
 TTS_VOICE     = 'en-us+m3'
+CHUNK_SECONDS = 0.1  # playback granularity — also the worst-case stop latency
 
-# ALSA simple-mixer control that gates every sound here (everything goes out
-# through aplay, one way or another) — see WORK_LOG.md for how this was
-# found (`amixer scontrols`).
+# ALSA simple-mixer control that gates every sound here (the Speaker's own
+# ALSA path, and espeak-ng's synthesis is silent/unaffected by this) — see
+# WORK_LOG.md for how this was found (`amixer scontrols`).
 MIXER_CONTROL = 'PCM,0'
 
 os.makedirs(GENERATED_DIR, exist_ok=True)
@@ -66,6 +74,13 @@ EFFECTS = {
     'laser_shot':       'laser_single_shot.wav',
     'radar':            'radar_sound.wav',
     'sonar':            'sonar_ping_sound.wav',
+}
+
+# key -> filename in static/music/ — kept as .mp3 and decoded on the fly
+# (see _play_music_stream) rather than pre-converted to WAV, which for a
+# multi-minute track would be tens of MB on disk for no benefit.
+MUSIC = {
+    'cruising': 'Data_Surge.mp3',
 }
 
 # key -> announcement script, spoken via TTS. Parody of the real AusAlert
@@ -181,63 +196,113 @@ def ausalert_path():
     return _cached('ausalert.wav', _generate_ausalert)
 
 
+# ── WAV decoding (stdlib wave -> numpy int16) ────────────────────────────────
+
+_wav_cache = {}  # file path -> (sample_rate, channels, flat int16 numpy array)
+
+
+def _decode_wav_object(f):
+    sampwidth = f.getsampwidth()
+    if sampwidth != 2:
+        raise ValueError(f"unsupported WAV sample width ({sampwidth * 8}-bit) — only 16-bit PCM is supported")
+    rate = f.getframerate()
+    channels = f.getnchannels()
+    raw = f.readframes(f.getnframes())
+    return rate, channels, np.frombuffer(raw, dtype=np.int16)
+
+
+def _decode_wav_file(path):
+    cached = _wav_cache.get(path)
+    if cached is not None:
+        return cached
+    with wave.open(path) as f:
+        result = _decode_wav_object(f)
+    _wav_cache[path] = result
+    return result
+
+
+def _decode_wav_bytes(data):
+    with wave.open(BytesIO(data)) as f:
+        return _decode_wav_object(f)
+
+
 # ── Playback ──────────────────────────────────────────────────────────────
 #
 # Every call here returns (ok: bool, error: str | None) instead of just a
 # bool — a silently-swallowed failure is exactly what makes "why isn't this
-# playing?" impossible to debug from the web page, so real errors (missing
-# binary, bad file, ALSA device problems) get surfaced back through the API
-# instead of disappearing into a discarded subprocess.
+# playing?" impossible to debug from the web page, so real errors (bad file,
+# ALSA device problems) get surfaced back through the API instead of
+# disappearing into a background thread.
 #
-# Long/sustained sounds (siren, AusAlert, TTS) are tracked per "channel": a
-# second press replaces whatever's already playing on that channel rather
-# than stacking copies. Short effects are intentionally left able to overlap
-# — layering rapid-fire gun/laser sounds is more fun than a bug.
+# Long/sustained sounds (siren, AusAlert, TTS, music) are tracked per
+# "channel": a second press replaces whatever's already playing on that
+# channel rather than stacking copies — see _replace_channel. Short effects
+# are intentionally left with channel=None so they can overlap — layering
+# rapid-fire gun/laser sounds is more fun than a bug.
 
-_active = {}  # channel name -> Popen, for exclusive channels
-
-
-def _reap_later(proc):
-    """Nothing else guarantees a .wait() on fire-and-forget processes (plain
-    sound effects, or the espeak-ng half of a TTS pipe) — without this
-    they'd sit around as zombies once they exit."""
-    threading.Thread(target=proc.wait, daemon=True).start()
+_active_stops = {}    # channel name -> threading.Event, for exclusive channels
+_all_stop_events = set()  # every currently-playing stop event — for silence_all
 
 
-def _replace_channel(channel, proc):
+def _replace_channel(channel, stop_event):
     if channel is None:
         return
-    existing = _active.get(channel)
-    if existing is not None and existing.poll() is None:
-        existing.terminate()
-    _active[channel] = proc
+    existing = _active_stops.get(channel)
+    if existing is not None:
+        existing.set()
+    _active_stops[channel] = stop_event
 
 
-def _play(cmd, channel=None):
-    binary = shutil.which(cmd[0])
-    if not binary:
-        return False, f"'{cmd[0]}' not found on PATH — is it installed on the board?"
+def _stream_pcm(speaker, sample_rate, channels, samples, stop_event):
+    chunk_len = max(1, int(sample_rate * CHUNK_SECONDS)) * channels
+    for i in range(0, len(samples), chunk_len):
+        if stop_event.is_set():
+            break
+        speaker.play(samples[i:i + chunk_len])
 
-    try:
-        proc = subprocess.Popen([binary] + cmd[1:],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    except OSError as e:
-        return False, str(e)
 
-    _reap_later(proc)
-    _replace_channel(channel, proc)
+def _run_playback(channel, target_fn):
+    """Common thread/error-surfacing scaffolding for every playback path.
 
-    # Give fast-failing commands (bad file, no audio device) a brief window
-    # to surface their error instead of always reporting success.
-    try:
-        proc.wait(timeout=0.2)
-    except subprocess.TimeoutExpired:
-        return True, None  # still running — looks healthy
+    `target_fn(stop_event, on_started)` does the actual work; it must call
+    `on_started()` as soon as the speaker device is open (before the
+    potentially-long streaming loop), so callers get a fast, meaningful
+    (ok, error) response instead of always guessing "sure, probably fine."
+    """
+    stop_event = threading.Event()
+    started = threading.Event()
+    error_box = {}
 
-    if proc.returncode == 0:
-        return True, None
-    err = proc.stderr.read().decode(errors='replace').strip()
-    return False, err or f"{cmd[0]} exited with code {proc.returncode}"
+    def run():
+        try:
+            target_fn(stop_event, started.set)
+        except Exception as e:
+            error_box['error'] = str(e)
+            started.set()
+        finally:
+            _all_stop_events.discard(stop_event)
+
+    _all_stop_events.add(stop_event)
+    _replace_channel(channel, stop_event)
+    threading.Thread(target=run, daemon=True).start()
+
+    started.wait(timeout=1.0)
+    if 'error' in error_box:
+        return False, error_box['error']
+    return True, None
+
+
+def _play_pcm_now(sample_rate, channels, samples, channel=None):
+    def target(stop_event, on_started):
+        speaker = Speaker(sample_rate=sample_rate, channels=channels, format=np.int16)
+        speaker.start()
+        on_started()
+        try:
+            _stream_pcm(speaker, sample_rate, channels, samples, stop_event)
+        finally:
+            speaker.stop()
+
+    return _run_playback(channel, target)
 
 
 def play_effect(key):
@@ -247,15 +312,22 @@ def play_effect(key):
     path = os.path.join(SOUND_DIR, filename)
     if not os.path.exists(path):
         return False, f"missing file: {filename}"
-    return _play(['aplay', '-q', path])
+
+    try:
+        rate, channels, samples = _decode_wav_file(path)
+    except (wave.Error, ValueError) as e:
+        return False, str(e)
+    return _play_pcm_now(rate, channels, samples)
 
 
 def play_siren():
-    return _play(['aplay', '-q', siren_path()], channel='siren')
+    rate, channels, samples = _decode_wav_file(siren_path())
+    return _play_pcm_now(rate, channels, samples, channel='siren')
 
 
 def play_ausalert():
-    return _play(['aplay', '-q', ausalert_path()], channel='ausalert')
+    rate, channels, samples = _decode_wav_file(ausalert_path())
+    return _play_pcm_now(rate, channels, samples, channel='ausalert')
 
 
 def speak(text, channel='tts'):
@@ -264,37 +336,23 @@ def speak(text, channel='tts'):
         return False, 'no text given'
 
     espeak_bin = shutil.which('espeak-ng')
-    aplay_bin  = shutil.which('aplay')
     if not espeak_bin:
-        return False, "'espeak-ng' not found — is it installed on the board?"
-    if not aplay_bin:
-        return False, "'aplay' not found — is alsa-utils installed on the board?"
+        return False, "'espeak-ng' not found — is it installed on the board? (see WORK_LOG.md)"
 
-    # Pipe espeak-ng's WAV output into aplay explicitly, rather than letting
-    # espeak-ng talk to the audio device on its own — this reuses the exact
-    # playback path already confirmed working (siren/AusAlert also go
-    # through aplay), instead of trusting espeak-ng's own backend selection.
     try:
-        tts = subprocess.Popen([espeak_bin, '--stdout', '-v', TTS_VOICE, '-s', '150', text],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        player = subprocess.Popen([aplay_bin, '-q'], stdin=tts.stdout, stderr=subprocess.PIPE)
-        tts.stdout.close()  # let `tts` receive SIGPIPE if `player` exits early
-    except OSError as e:
+        result = subprocess.run([espeak_bin, '--stdout', '-v', TTS_VOICE, '-s', '150', text],
+                                 capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
         return False, str(e)
-
-    _reap_later(tts)
-    _replace_channel(channel, player)
+    if result.returncode != 0:
+        return False, result.stderr.decode(errors='replace').strip() or f"espeak-ng exited with code {result.returncode}"
 
     try:
-        player.wait(timeout=0.3)
-    except subprocess.TimeoutExpired:
-        return True, None
+        rate, channels, samples = _decode_wav_bytes(result.stdout)
+    except (wave.Error, ValueError) as e:
+        return False, f"couldn't decode espeak-ng output: {e}"
 
-    if player.returncode == 0:
-        return True, None
-    tts_err    = tts.stderr.read().decode(errors='replace').strip()
-    player_err = player.stderr.read().decode(errors='replace').strip()
-    return False, player_err or tts_err or f"aplay exited with code {player.returncode}"
+    return _play_pcm_now(rate, channels, samples, channel=channel)
 
 
 def play_announcement(key):
@@ -304,12 +362,49 @@ def play_announcement(key):
     return speak(text)
 
 
+def play_music(key='cruising'):
+    if av is None:
+        return False, "'av' package not installed — check python/requirements.txt was picked up"
+    filename = MUSIC.get(key)
+    if not filename:
+        return False, f"unknown track '{key}'"
+    path = os.path.join(MUSIC_DIR, filename)
+    if not os.path.exists(path):
+        return False, f"missing file: {filename}"
+
+    def target(stop_event, on_started):
+        container = av.open(path)
+        try:
+            stream = container.streams.audio[0]
+            rate = stream.codec_context.sample_rate
+            channels = stream.codec_context.channels
+            layout = 'mono' if channels == 1 else 'stereo'
+            resampler = av.AudioResampler(format='s16', layout=layout, rate=rate)
+
+            speaker = Speaker(sample_rate=rate, channels=channels, format=np.int16)
+            speaker.start()
+            on_started()
+            try:
+                for frame in container.decode(stream):
+                    if stop_event.is_set():
+                        break
+                    for rframe in resampler.resample(frame):
+                        speaker.play(rframe.to_ndarray().reshape(-1))
+                    if stop_event.is_set():
+                        break
+            finally:
+                speaker.stop()
+        finally:
+            container.close()
+
+    return _run_playback('music', target)
+
+
 def silence_all():
-    """Stop every sound currently playing — effects, siren, AusAlert, TTS."""
-    for name in ('aplay', 'espeak-ng'):
-        subprocess.run(['pkill', '-x', name],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    _active.clear()
+    """Stop every sound currently playing — effects, siren, AusAlert, TTS, music."""
+    for stop_event in list(_all_stop_events):
+        stop_event.set()
+    _active_stops.clear()
 
 
 # ── Volume ────────────────────────────────────────────────────────────────

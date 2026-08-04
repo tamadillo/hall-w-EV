@@ -222,6 +222,15 @@
     }
     .fx-btn:active { background: var(--ink); }
 
+    .music-row { margin-top: 4px; }
+    .music-btn {
+      width: 100%; padding: 1rem; font-family: var(--font-head); font-weight: 700;
+      font-size: 1rem; color: var(--sand);
+      background: linear-gradient(180deg, var(--solar) 0%, #3d5640 100%);
+      border: 3px solid var(--ink); border-radius: 8px; cursor: pointer;
+    }
+    .music-btn:active { filter: brightness(0.85); }
+
     .siren-row { display: flex; gap: 10px; margin-top: 16px; }
     .hazard-btn {
       flex: 1; padding: 1rem 0.5rem; font-family: var(--font-head); font-weight: 700;
@@ -376,6 +385,11 @@
           <button class="fx-btn" data-key="sonar">Sonar</button>
         </div>
 
+        <h3 class="crate-subtitle">Music</h3>
+        <div class="music-row">
+          <button id="musicBtn" class="music-btn">🎶 Cruising Music</button>
+        </div>
+
         <div class="siren-row">
           <button id="sirenBtn" class="hazard-btn">🚨 Air Raid Siren</button>
           <button id="ausalertBtn" class="hazard-btn">📢 AusAlert Tone</button>
@@ -512,6 +526,7 @@
     });
     document.getElementById('sirenBtn').addEventListener('click', () => soundPost('/api/siren'));
     document.getElementById('ausalertBtn').addEventListener('click', () => soundPost('/api/ausalert'));
+    document.getElementById('musicBtn').addEventListener('click', () => soundPost('/api/music/cruising'));
 
     document.getElementById('speakBtn').addEventListener('click', () => {
       const input = document.getElementById('speakText');

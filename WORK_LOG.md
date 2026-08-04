@@ -45,6 +45,50 @@
    navigate the hallway bend autonomously. Coolest outcome, most likely to eat
    your whole week's budget.
 
+## Tue 4 Aug 2026
+
+Refactored `sounds.py` off subprocess+`aplay`/`mpg123` entirely, onto
+`arduino.app_peripherals.speaker.Speaker` — the framework's own native
+audio API (discovered while poking around the `arduino:tts` brick — see
+yesterday's entry). No more PATH/missing-binary class of bugs for actual
+playback.
+
+The one wrinkle: `Speaker.play_wav()` blocks for the whole clip and has no
+cancel — no good for "press siren again to restart" or SHUT UP. Fixed by
+using the lower-level lifecycle instead (`Speaker.start()/.play()/.stop()`,
+confirmed via `help(BaseSpeaker)`): decode the WAV into a flat int16 numpy
+array once, then feed it to `.play()` in ~100ms chunks from a background
+thread, checking a `threading.Event` between chunks. A second press on the
+same "channel" (siren/ausalert/tts/music) just sets the old chunk-loop's
+stop flag before starting a new one — tested directly against the real
+hardware over SSH (spin up a fake multi-chunk playback, cancel it after 5
+chunks, confirm it actually stopped early) before writing it into
+`sounds.py` for real.
+
+Also added **cruising music** — Data_Surge.mp3 (~4:46). Converting a
+multi-minute song to WAV the way the sound effects were (see yesterday's
+entry) would mean tens of MB sitting on disk for zero benefit, and the
+whole point of switching effects to WAV was avoiding a *system* dependency,
+not avoiding decoding altogether. Needed a real MP3 decoder. Tried
+`miniaudio` first — no prebuilt wheel for this arm64/Python 3.13
+combination, and no C++ compiler in the container to build one from source.
+`av` (PyAV) had one (`av-18.0.0-cp311-abi3-manylinux_2_28_aarch64.whl`,
+~33MB, bundles its own decoding libs — no ffmpeg binary needed on the
+board). Streams frame-by-frame straight into the same chunked-`Speaker`
+playback path as everything else — the song is never fully decoded into
+memory at once, let alone written to disk. `av` goes in `python/
+requirements.txt` since it's a real pip wheel; the base image's `/run.sh`
+installs it automatically on deploy, no manual step needed (unlike
+espeak-ng).
+
+Redeployed and restarted the whole app for real (`arduino-app-cli app
+restart`) to test this properly rather than just patching the live
+container — worth noting, `espeak-ng` (installed by hand into the
+container yesterday) survived that restart despite the logs showing
+`Container hall-w-ev-main-1 Created`. Not 100% sure yet whether that means
+our "wiped on redeploy" assumption from yesterday was wrong, or we just got
+lucky this once — treating it as still-fragile until proven otherwise.
+
 ## Mon 3 Aug 2026
 
 - gave up on the pantogram, realised that it would actually be problematic as

@@ -52,6 +52,7 @@ def list_sounds():
     return jsonify({
         'effects': list(sounds.EFFECTS.keys()),
         'announcements': list(sounds.ANNOUNCEMENTS.keys()),
+        'music': list(sounds.MUSIC.keys()),
     })
 
 @web.route('/api/sound/<key>', methods=['POST'])
@@ -81,6 +82,11 @@ def speak_text():
         return jsonify({'ok': False, 'error': 'text required'}), 400
     ok, error = sounds.speak(text)
     return jsonify({'ok': ok, 'error': error}), (200 if ok else 500)
+
+@web.route('/api/music/<key>', methods=['POST'])
+def play_music(key):
+    ok, error = sounds.play_music(key)
+    return jsonify({'ok': ok, 'error': error}), (200 if ok else 404)
 
 @web.route('/api/silence', methods=['POST'])
 def silence_all():
