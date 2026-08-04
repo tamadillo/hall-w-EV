@@ -20,11 +20,8 @@ run = [
   'arduino-cli lib install "Arduino_RPClite"',
 ]
 
-# NOTE: replace hall-w-ev.local below with the board's actual mDNS hostname
-# once known (see green-brain's mise.toml, which uses pollyanna.local).
-
 [tasks.upload]
-description = "Upload the UNO Q app (app.yaml/sketch/python) to the board"
+description = "Upload the UNO Q app (app.yaml/sketch/python/bricks) to the board"
 run = [
   """
   ssh pollyanna 'mkdir -p /home/arduino/ArduinoApps/hall-w-ev'
@@ -32,7 +29,9 @@ run = [
   """
   rsync -av \
     --exclude='.cache/' \
-    app.yaml sketch python \
+    --exclude='__pycache__/' \
+    --exclude='*.pyc' \
+    app.yaml sketch python bricks \
     pollyanna:~/ArduinoApps/hall-w-ev/
   """
 ]

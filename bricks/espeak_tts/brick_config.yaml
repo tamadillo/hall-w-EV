@@ -1,0 +1,11 @@
+id: local:espeak_tts
+name: espeak-ng TTS sidecar
+description: |
+  Tiny internal HTTP service wrapping espeak-ng for text-to-speech.
+  espeak-ng isn't part of the python-apps-base image, and there's no
+  supported way to add apt packages to the main app's own container — this
+  bakes it into a separate container instead, built fresh from this brick's
+  own Dockerfile on every deploy. See python/sounds.py's speak() for the
+  client side, and WORK_LOG.md for why this exists.
+category: audio
+requires_container: true

@@ -1,0 +1,9 @@
+services:
+  espeak-tts-runner:
+    build: .
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8500/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

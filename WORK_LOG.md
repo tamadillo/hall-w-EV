@@ -47,6 +47,61 @@
 
 ## Tue 4 Aug 2026
 
+Follow-up to the "not 100% sure yet" note at the end of the entry below:
+now sure. `espeak-ng` (installed by hand into the container) disappeared
+again after a later restart — confirmed it really was luck surviving the
+first one, not a wrong assumption about redeploys wiping the container.
+Not acceptable for something the app actually depends on, so went looking
+for a real fix instead of re-running the `docker exec` dance forever.
+
+Remembered `module.py` referencing a `brick_compose.yaml` (custom bricks —
+see the [App Lab 0.7 announcement](
+https://blog.arduino.cc/2026/04/29/arduino-app-lab-0-7-custom-bricks-are-here/)).
+Checked every first-party brick in
+[arduino/app-bricks-py](https://github.com/arduino/app-bricks-py) for a
+`brick_compose.yaml` example — they all reference a pre-built `image:`
+from Arduino's own registry, never a local `build:`. So it was genuinely
+unverified whether `arduino-app-cli` would build a *local* Dockerfile for
+a brick at all. Ran a bounded feasibility test before committing to
+anything: a throwaway `bricks/espeak_tts_probe/` with just a `Dockerfile`
+(`apt-get install espeak-ng`, `CMD sleep infinity`), a `brick_compose.yaml`
+with `build: .`, declared it in `app.yaml`, restarted the app.
+
+**It built the Dockerfile.** Logs showed a real multi-stage build
+(`#5 ... Unpacking espeak-ng ...`), a fresh image
+(`hall-w-ev-espeak-tts-probe-runner`), and a genuine sidecar container
+running alongside the main one — confirmed reachable from it too
+(`docker exec hall-w-ev-main-1 getent hosts espeak-tts-probe-runner`
+resolved fine; compose service names are DNS names on the shared network).
+
+Turned that into the real thing: `bricks/espeak_tts/` — a Dockerfile that
+installs `espeak-ng` at *build* time (real root, no apt-permission
+wrestling), plus a ~70-line stdlib-only HTTP server
+(`bricks/espeak_tts/server.py`, `ThreadingHTTPServer`) wrapping it: `POST
+/synthesize {text, voice, speed}` → runs `espeak-ng --stdout` → returns WAV
+bytes. `sounds.py`'s `speak()` now just POSTs to
+`http://espeak-tts-runner:8500/synthesize` over the compose network
+instead of shelling out locally. Added a healthcheck to
+`brick_compose.yaml` too (`Waiting` → `Healthy` in the start logs).
+
+Hit a few dumb snags getting the rename from `_probe` to the real name to
+deploy cleanly — `arduino-app-cli` had cached the old compose merge at
+`.cache/app-compose.yaml` and choked on the now-missing probe folder
+(`no such file or directory`), and after that, `app stop` reported success
+but left the main container running, so `app start` refused with `"Is
+Running"`. Cleared the stale cache file, `docker stop`/`rm`'d the orphaned
+probe container by hand, then it deployed clean. One-time hiccups from the
+rename, not an ongoing thing.
+
+Proof it's actually durable this time: full `arduino-app-cli app restart`
+— both containers show `Created` (not reused) — immediately followed by a
+working `/api/speak` call, zero manual steps. That's the whole point:
+since it's rebuilt from our own committed source every deploy, there's
+nothing to "not survive" anymore. `mise run upload` now syncs `bricks/`
+too.
+
+## Tue 4 Aug 2026
+
 Refactored `sounds.py` off subprocess+`aplay`/`mpg123` entirely, onto
 `arduino.app_peripherals.speaker.Speaker` — the framework's own native
 audio API (discovered while poking around the `arduino:tts` brick — see

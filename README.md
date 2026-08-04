@@ -74,34 +74,34 @@ no PATH, no missing-binary surprises. We stream in small chunks via
 against a `threading.Event` between chunks) — that's what makes the
 per-channel restart-instead-of-stack behaviour and SHUT UP actually work.
 
-Two things still need a real system/pip dependency:
+Two things still need help beyond the base image:
 
 - **`av`** (PyAV) decodes the cruising-music MP3 frame-by-frame for
   streaming playback. It ships prebuilt manylinux wheels (`python/
   requirements.txt`), so the base image's own `/run.sh` installs it
   automatically on every deploy — no manual step needed.
-- **`espeak-ng`** does text-to-speech (still the only piece using a
-  subprocess — for the quick text→WAV synthesis step only; the result plays
-  back through `Speaker` like everything else). This one *isn't*
-  pip-installable and has to go into the running container by hand:
+- **`espeak-ng`** does text-to-speech. It's genuinely not in the base image,
+  and `docker exec`-ing it into the running container by hand turned out
+  **not** to reliably survive a redeploy — it worked once, then silently
+  disappeared again on a later restart. Manually patching a running
+  container just isn't durable state.
 
-  ```sh
-  ssh pollyanna 'docker exec -u root hall-w-ev-main-1 apt-get update'
-  ssh pollyanna 'docker exec -u root hall-w-ev-main-1 apt-get install -y espeak-ng'
-  ```
+  The actual fix: `bricks/espeak_tts/` is a small custom "brick" — its own
+  `Dockerfile` installs `espeak-ng` with real root access at **build time**
+  (no `docker exec -u root`/apt permission games at all), running as a tiny
+  sidecar container (`hall-w-ev-espeak-tts-runner-1`) with a ~70-line
+  stdlib-only HTTP server in front of it
+  (`bricks/espeak_tts/server.py`). `sounds.py`'s `speak()` just POSTs text
+  to `http://espeak-tts-runner:8500/synthesize` (a hostname resolvable
+  because both containers share the same docker compose network — declared
+  via `app.yaml`'s `bricks: [local:espeak_tts]`) and gets WAV bytes back.
+  Since it's built fresh from source every deploy, exactly like the main
+  app, there's nothing to "not survive" — confirmed by a full
+  `arduino-app-cli app restart` (both containers recreated from scratch)
+  followed immediately by a working `/api/speak` call, no manual steps.
 
-  `-u root` is required — `docker exec` otherwise runs as the container's
-  default (non-root) user, which can't write `/var/lib/apt/lists/partial`.
-  The base image also ships with an already-broken mesa/graphics dependency
-  chain (unrelated to audio) that surfaces the first time `apt-get install`
-  does a real dependency resolution — if you see `Unmet dependencies`
-  mentioning `libegl1`/`libgbm1`, run `apt-get -y --fix-broken install`
-  first, then retry the espeak-ng install.
-
-  This survived a full `mise run upload` + `arduino-app-cli app restart` in
-  testing (even though that recreated the container), so it may be more
-  durable than we first assumed — but don't rely on it. If TTS ever silently
-  stops working after a redeploy, this is the first thing to re-run.
+  `mise run upload` now syncs the `bricks/` folder too — if you add another
+  brick later, it'll need adding there as well.
 
 We did look into the officially-supported alternative to espeak-ng —
 Arduino's own `arduino:tts` app-brick (neural TTS via `piper-tts`/

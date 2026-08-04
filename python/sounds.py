@@ -12,33 +12,41 @@ cancelled mid-stream (checking a `threading.Event` between chunks) — needed
 for "pressing siren again restarts it" and the SHUT UP button. See
 `_stream_pcm` / `_play_pcm_now` below.
 
-Two things still can't avoid a system dependency:
+Two things still need help beyond the base image:
 
   - `espeak-ng` does text-to-speech. We looked at Arduino's own neural TTS
     brick (`arduino:tts`, piper-tts/melo-tts) instead, but its published
     models are all `supported_boards: ["ventunoq"]` — compiled for that
     board's Qualcomm QCS8275 NPU, no `unoq` variant exists. Genuine hardware
-    dead end, not a config gap. espeak-ng only does the text→WAV synthesis
-    step now (a quick blocking subprocess call) — playback of the result
-    goes through Speaker like everything else.
+    dead end, not a config gap.
+
+    espeak-ng itself isn't in the base image either, and `docker exec`-ing
+    it in by hand turned out not to reliably survive a redeploy. Instead,
+    `bricks/espeak_tts/` is a small custom brick — its own Dockerfile
+    installs espeak-ng with real `apt-get`/root access at *build* time (no
+    permission games), running as a tiny sidecar container with a stdlib
+    HTTP wrapper around it (`bricks/espeak_tts/server.py`). `speak()` below
+    just POSTs text to `http://espeak-tts-runner:8500/synthesize` and gets
+    WAV bytes back — it's rebuilt fresh from source every deploy, same as
+    any other part of this app. See WORK_LOG.md for how we found this was
+    even possible.
   - `av` (PyAV) decodes the cruising-music MP3 frame-by-frame for streaming
     playback, so we never have to pre-convert a multi-minute song into a
     giant on-disk WAV. It ships prebuilt manylinux wheels (no compiler/ffmpeg
-    binary needed on the board) — see requirements.txt.
-
-espeak-ng needs installing into the running container by hand (see
-WORK_LOG.md for the exact commands and the apt gotchas) — `python/
-requirements.txt`'s `av` gets installed automatically by the base image's
-own /run.sh, same as any other pip dependency.
+    binary needed on the board) — see requirements.txt. This one's a normal
+    pip dependency, installed automatically by the base image's own
+    /run.sh, no brick needed.
 """
 
+import json
 import math
 import os
 import re
-import shutil
 import struct
 import subprocess
 import threading
+import urllib.error
+import urllib.request
 import wave
 from io import BytesIO
 
@@ -56,6 +64,11 @@ GENERATED_DIR = os.path.join(os.path.dirname(__file__), '.generated_audio')
 SAMPLE_RATE   = 22050
 TTS_VOICE     = 'en-us+m3'
 CHUNK_SECONDS = 0.1  # playback granularity — also the worst-case stop latency
+
+# `espeak-tts-runner` is the espeak_tts brick's compose service name —
+# resolvable as a hostname on the docker compose network the main app and
+# every brick container share. See bricks/espeak_tts/.
+TTS_SERVICE_URL = 'http://espeak-tts-runner:8500/synthesize'
 
 # ALSA simple-mixer control that gates every sound here (the Speaker's own
 # ALSA path, and espeak-ng's synthesis is silent/unaffected by this) — see
@@ -335,22 +348,21 @@ def speak(text, channel='tts'):
     if not text:
         return False, 'no text given'
 
-    espeak_bin = shutil.which('espeak-ng')
-    if not espeak_bin:
-        return False, "'espeak-ng' not found — is it installed on the board? (see WORK_LOG.md)"
+    payload = json.dumps({'text': text, 'voice': TTS_VOICE, 'speed': 150}).encode()
+    req = urllib.request.Request(TTS_SERVICE_URL, data=payload,
+                                  headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            wav_bytes = resp.read()
+    except urllib.error.HTTPError as e:
+        return False, f"TTS sidecar rejected the request: {e.read().decode(errors='replace')}"
+    except urllib.error.URLError as e:
+        return False, f"TTS sidecar unreachable ({e.reason}) — is the espeak_tts brick running? (see WORK_LOG.md)"
 
     try:
-        result = subprocess.run([espeak_bin, '--stdout', '-v', TTS_VOICE, '-s', '150', text],
-                                 capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, str(e)
-    if result.returncode != 0:
-        return False, result.stderr.decode(errors='replace').strip() or f"espeak-ng exited with code {result.returncode}"
-
-    try:
-        rate, channels, samples = _decode_wav_bytes(result.stdout)
+        rate, channels, samples = _decode_wav_bytes(wav_bytes)
     except (wave.Error, ValueError) as e:
-        return False, f"couldn't decode espeak-ng output: {e}"
+        return False, f"couldn't decode TTS sidecar output: {e}"
 
     return _play_pcm_now(rate, channels, samples, channel=channel)
 
