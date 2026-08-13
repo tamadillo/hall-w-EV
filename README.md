@@ -66,6 +66,34 @@ Deploy with `mise run upload`, then `mise run start` (see `mise.toml` —
 update the placeholder `hall-w-ev.local` hostname to the board's real mDNS
 name first).
 
+## Camera
+
+The same web page has a live camera feed too (`python/camera.py`), from a
+USB webcam on the UNO Q's **Linux side** — an `<img src="/api/camera/stream">`
+pointed at a `multipart/x-mixed-replace` MJPEG stream, which browsers
+render natively with no client-side video/canvas code needed. `GET
+/api/camera/status` reports `{ok, error}` for the page to show a real
+reason if the `<img>` fails to load (no camera plugged in, still starting
+up, etc.) instead of a bare broken-image icon.
+
+Capture goes through `arduino.app_peripherals.camera.Camera` — the
+framework's unified camera abstraction (same family as the `Speaker`
+peripheral the sound system uses below), so no extra brick/sidecar
+container is needed, just `opencv-python-headless` in `requirements.txt`
+for JPEG-encoding each frame. The camera is opened once in a background
+thread at import time, since `Camera.start()`'s own connection retries can
+take a while and shouldn't block the wheel/sound APIs from coming up; if
+it never finds a camera, that's it until the process restarts — no
+retry loop after the first failure. Also deliberately not fanning frames
+out to multiple simultaneous viewers — each request to the stream route
+pulls its own frames straight off the camera, which is fine for one
+browser tab looking at it and would need a shared frame buffer for more.
+
+Arduino's own `video_objectdetection` app-brick supports this exact board
+(`model_by_boards: unoq: yolox-object-detection` — unlike the neural TTS
+brick, this one isn't VENTUNO-only), so real on-device object detection is
+a real option later. For now this is just the picture.
+
 ## Sound system
 
 The same web page also has a soundboard, played through a USB speaker on the

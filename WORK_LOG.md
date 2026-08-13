@@ -1,5 +1,49 @@
 # Work Log
 
+## Thu 13 Aug 2026 (camera)
+
+Added a first cut of live camera streaming — a USB webcam is now plugged
+in. Checked [arduino/app-bricks-py](https://github.com/arduino/app-bricks-py)
+for how the framework itself handles cameras before writing anything, same
+approach as the TTS/Speaker investigations earlier: `app_peripherals/camera`
+gives a unified `Camera` class (`Camera("usb:0", resolution=.., fps=..)`,
+`.start()`/`.stop()`/`.capture()`/`.stream()`) covering CSI, USB (V4L),
+IP, and WebSocket sources — same family as `Speaker`, already confirmed
+bundled in `python-apps-base`, so no new brick/sidecar container needed
+(unlike espeak-ng). `video_objectdetection`'s own `brick_config.yaml` lists
+`model_by_boards: unoq: yolox-object-detection` — worth knowing object
+detection is a real option on this board specifically (not a VENTUNO-only
+thing like neural TTS was), but out of scope for right now; the ask was
+just get a picture on the page.
+
+New `python/camera.py`, mirroring `sounds.py`'s shape: starts the camera in
+a background thread at import time (its own connection retries/backoff can
+take a while, shouldn't block the wheel/sound APIs from coming up),
+exposes `status()` → `(ok, error)`, and `mjpeg_frames()` — a generator
+yielding `multipart/x-mixed-replace` chunks by JPEG-encoding
+(`cv2.imencode`) each frame from `Camera.stream()`. `main.py` just wires
+that to `GET /api/camera/stream` (the actual video) and `GET
+/api/camera/status` (for the page to ask why, if the `<img>` fails to
+load). Added `opencv-python-headless` to `requirements.txt` for the JPEG
+encoding — everything else needed was already in the base image.
+
+Frontend is deliberately dumb: an `<img src="/api/camera/stream">` — no JS
+video/canvas plumbing needed at all, since browsers natively render
+`multipart/x-mixed-replace` straight into an `<img>` tag. JS only kicks in
+on the `error` event (camera not connected, still starting up, whatever),
+swapping the broken-image icon for a real message via `/api/camera/status`.
+
+Deliberately simple/not done: no fan-out for multiple simultaneous
+viewers (each request pulls its own frames straight from the camera —
+fine for one tab, would need a shared frame buffer for more), and no
+retry after the first failed `Camera.start()` — if it doesn't find a
+camera at boot, that's it until the process restarts. Both fine for "get
+a picture on the page" as asked; flagged as follow-ups if they turn out to
+matter in practice. **Not yet tested against the real board/camera** —
+written straight from the documented `Camera` API, same as everything
+else in this entry; needs a real `mise run upload` + a look at the actual
+page before trusting it, the same as the TTS brick did back on 4 Aug.
+
 ## Thu 13 Aug 2026 (yet even later)
 
 Pulled the STOP ALL button out entirely rather than continuing to patch

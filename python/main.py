@@ -2,9 +2,10 @@ import os
 import threading
 import time
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 from arduino.app_utils import App, Bridge
 
+import camera
 import sounds
 
 WEB_PORT   = 8080
@@ -79,6 +80,20 @@ def stop_all():
     wheel_speeds[1] = 0
     wheel_speeds[2] = 0
     return jsonify({'ok': True})
+
+# ── Camera (streamed on this Linux side, over a USB webcam) ─────────────────
+
+@web.route('/api/camera/status')
+def camera_status():
+    ok, error = camera.status()
+    return jsonify({'ok': ok, 'error': error})
+
+@web.route('/api/camera/stream')
+def camera_stream():
+    ok, error = camera.status()
+    if not ok:
+        return jsonify({'ok': False, 'error': error}), 503
+    return Response(camera.mjpeg_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 # ── Sound system (played on this Linux side, over a USB speaker) ────────────
 

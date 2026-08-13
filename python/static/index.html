@@ -102,6 +102,12 @@
     .conn.bad  { color: var(--rust); border-color: var(--rust); }
     .conn::before { content: "● "; }
 
+    /* ---- Camera crate ------------------------------------------------------ */
+    .camera-feed {
+      display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+      border-radius: 6px; border: 2px solid var(--ink); background: var(--ink);
+    }
+
     /* ---- Joystick crate ---------------------------------------------------- */
     .joystick-pad {
       position: relative;
@@ -370,6 +376,12 @@
       <div class="conn" id="conn">connecting</div>
 
       <div class="crate">
+        <h2 class="crate-title">📷 Camera</h2>
+        <img class="camera-feed" id="cameraFeed" src="/api/camera/stream" alt="Live camera feed">
+        <div class="sound-error" id="cameraError" hidden></div>
+      </div>
+
+      <div class="crate">
         <h2 class="crate-title">🕹️ Joystick Drive</h2>
         <div class="joystick-pad" id="joystickPad">
           <div class="joystick-nub" id="joystickNub"></div>
@@ -565,6 +577,25 @@
       el.className = `conn ${ok ? 'ok' : 'bad'}`;
       el.textContent = ok ? 'connected' : 'connection lost';
     }
+
+    // The <img> just points straight at the MJPEG stream — browsers render
+    // multipart/x-mixed-replace natively, no JS needed for the video itself.
+    // Only fires up if that request fails (no camera, still starting up,
+    // etc.) — then we hide the broken-image icon and ask the status route
+    // for the actual reason instead of leaving a cryptic broken image.
+    const cameraFeed  = document.getElementById('cameraFeed');
+    const cameraError = document.getElementById('cameraError');
+
+    cameraFeed.addEventListener('error', () => {
+      cameraFeed.style.display = 'none';
+      fetch('/api/camera/status').then(r => r.json()).then(data => {
+        cameraError.hidden = false;
+        cameraError.textContent = data.error || 'camera stream unavailable';
+      }).catch(() => {
+        cameraError.hidden = false;
+        cameraError.textContent = 'camera stream unavailable';
+      });
+    });
 
     setupWheel(1);
     setupWheel(2);
