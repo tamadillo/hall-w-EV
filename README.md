@@ -23,11 +23,26 @@ relays the result to the STM32 over the Bridge RPC — see `mix_drive()` in
 springs back to stop. There's also a vertical slider per wheel below the
 joystick for direct manual trim (drag up for forward, down for backward,
 release to spring back to stop, posting straight to `POST
-/api/wheel/<1|2>`), plus a STOP ALL button. The STM32 side runs a 1-second
+/api/wheel/<1|2>`). The STM32 side runs a 1-second
 watchdog — if no command arrives for either wheel in that window (page
 closed, wifi dropped, etc.) both wheels are forced to stop; the keyboard
 control re-sends on an interval while a key is held specifically to stay
 under that window.
+
+Each wheel also has a power toggle (⏻ MOTOR ON/OFF button next to its
+slider), posting to `POST /api/wheel/<1|2>/power`. **Both wheels start
+powered off** — on the STM32 (`wheel1Enabled`/`wheel2Enabled` default
+`false` in `sketch/sketch.ino`) and mirrored in the page's own markup/JS
+state, so a boot, reboot, or redeploy never leaves a wheel able to move
+before someone's actually at the page and switches it on deliberately. Off
+doesn't just command speed 0 — it stops the STM32 from sending that servo
+a pulse train at all (checked in `servoFrame()`). A held stop pulse still
+gives a continuous-rotation servo's internal position-holding loop
+something to chase, which can leave a faint correcting buzz even when the
+servo's trim pot is dialed in well; no pulse at all means nothing for that
+loop to react to. This only cuts the signal line — the 5V rail is still
+shared straight from the supply (see wiring note below), so it's not a
+substitute for actually switching power if you need that.
 
 Wiring: wheel 1 servo signal → D9, wheel 2 servo signal → D10. Both servos
 share the board's 5V/GND rails; for anything beyond a bench test, power them
@@ -39,9 +54,13 @@ fixed at 500 Hz in the board devicetree, too fast for standard 50 Hz servo
 pulses. Instead `sketch/sketch.ino` bit-bangs the signal directly with
 `digitalWrite` + `delayMicroseconds`, which works on any digital pin.
 
-If a wheel spins the wrong way, swap `PULSE_FWD`/`PULSE_BACK` in
-`sketch/sketch.ino` for that wheel — "forward" depends on wiring orientation
-and isn't something firmware alone can guarantee.
+Both drive servos are the same part but mounted mirrored (opposite sides of
+the chassis), so the same pulse width spins them opposite ways. If a wheel
+spins the wrong way relative to the other, flip its `WHEEL1_REVERSED` /
+`WHEEL2_REVERSED` flag in `sketch/sketch.ino` rather than touching
+`PULSE_FWD`/`PULSE_BACK` (those stay shared/global) — "forward" depends on
+wiring and mounting orientation and isn't something firmware alone can
+guarantee up front.
 
 Deploy with `mise run upload`, then `mise run start` (see `mise.toml` —
 update the placeholder `hall-w-ev.local` hostname to the board's real mDNS

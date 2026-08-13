@@ -234,7 +234,12 @@ same chunk-player from before. The song is never sitting fully unpacked in
 memory or on disk, and we get to reuse all the cancel/restart logic we'd
 already built.
 
-TODO DEMO VIDEO
+![](/hall-w-EV/assets/20260813_soundboard_overview.png)
+
+<video width="740" controls>
+  <source src="/hall-w-EV/assets/20260813_demo_hall-w-EV_sound_board.mp4" type="video/mp4">
+  Your browser does not support the video tag.
+</video>
 
 ## What's next
 

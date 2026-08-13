@@ -196,6 +196,15 @@
     .readout.fwd  { color: var(--eye); }
     .readout.back { color: var(--amber); }
     .readout.stop { color: var(--sand-dark); }
+    .readout.off  { color: var(--steel); }
+
+    .power-btn {
+      font-family: var(--font-readout); font-size: 0.95rem; letter-spacing: 0.5px;
+      padding: 4px 10px; margin-bottom: 12px; border-radius: 4px; cursor: pointer;
+      border: 2px solid var(--ink); color: var(--sand); min-width: 9.5rem;
+    }
+    .power-btn.on  { background: var(--solar); }
+    .power-btn.off { background: var(--rust); }
 
     /* ---- Sound system crate ----------------------------------------------- */
     .crate-title {
@@ -307,18 +316,6 @@
       border-radius: 6px; cursor: pointer;
     }
 
-    /* ---- Stop button: hazard switch --------------------------------------- */
-    #stopAll {
-      width: 100%; padding: 1.1rem; font-family: var(--font-head); font-weight: 700;
-      font-size: 1.25rem; letter-spacing: 0.5px; color: var(--sand);
-      background: var(--rust-dark);
-      border: 4px solid var(--ink);
-      border-radius: 8px;
-      cursor: pointer;
-      box-shadow: 0 3px 0 var(--ink);
-    }
-    #stopAll:active { transform: translateY(3px); box-shadow: none; }
-
     .hint {
       font-family: var(--font-readout); font-size: 1.05rem; color: var(--steel);
       text-align: center; margin-top: 16px; letter-spacing: 0.3px;
@@ -389,22 +386,23 @@
         <div class="wheels">
           <div class="wheel">
             <h2>Wheel 1</h2>
+            <button class="power-btn off" id="w1-power" data-wheel="1">⏻ MOTOR OFF</button>
             <div class="slider-wrap">
-              <input type="range" class="vert" id="w1" min="-100" max="100" value="0" step="1">
+              <input type="range" class="vert" id="w1" min="-100" max="100" value="0" step="1" disabled>
             </div>
-            <div class="readout stop" id="w1-readout">STOP</div>
+            <div class="readout off" id="w1-readout">OFF</div>
           </div>
           <div class="wheel">
             <h2>Wheel 2</h2>
+            <button class="power-btn off" id="w2-power" data-wheel="2">⏻ MOTOR OFF</button>
             <div class="slider-wrap">
-              <input type="range" class="vert" id="w2" min="-100" max="100" value="0" step="1">
+              <input type="range" class="vert" id="w2" min="-100" max="100" value="0" step="1" disabled>
             </div>
-            <div class="readout stop" id="w2-readout">STOP</div>
+            <div class="readout off" id="w2-readout">OFF</div>
           </div>
         </div>
       </div>
 
-      <button id="stopAll">⛔ STOP ALL</button>
       <p class="hint">Drag up = forward, down = backward. Release springs back to stop.</p>
 
       <div class="crate">
@@ -471,9 +469,18 @@
       return { cls: 'stop', text: 'STOP' };
     }
 
+    // Matches the page's own markup and the STM32's boot default: both
+    // wheels start powered off until someone actively switches one on.
+    const wheelPower = { 1: false, 2: false };
+
     function paintWheel(wheelNum, speed) {
-      const { cls, text } = describe(speed);
       const readout = document.getElementById(`w${wheelNum}-readout`);
+      if (!wheelPower[wheelNum]) {
+        readout.className = 'readout off';
+        readout.textContent = 'OFF';
+        return;
+      }
+      const { cls, text } = describe(speed);
       readout.className = `readout ${cls}`;
       readout.textContent = text;
     }
@@ -481,11 +488,33 @@
     // Reflects the sliders/readouts to match whatever the joystick or
     // keyboard just drove — sliders, joystick, and keys all steer the same
     // two wheels, so keep every control in visual sync with the last speed.
+    // A wheel that's powered off ignores incoming speed and stays at OFF.
     function updateWheelUI(speed1, speed2) {
-      document.getElementById('w1').value = speed1;
-      document.getElementById('w2').value = speed2;
+      if (wheelPower[1]) document.getElementById('w1').value = speed1;
+      if (wheelPower[2]) document.getElementById('w2').value = speed2;
       paintWheel(1, speed1);
       paintWheel(2, speed2);
+    }
+
+    function setupWheelPower(wheelNum) {
+      const btn    = document.getElementById(`w${wheelNum}-power`);
+      const slider = document.getElementById(`w${wheelNum}`);
+
+      btn.addEventListener('click', () => {
+        const on = !wheelPower[wheelNum];
+        wheelPower[wheelNum] = on;
+        btn.className = `power-btn ${on ? 'on' : 'off'}`;
+        btn.textContent = on ? '⏻ MOTOR ON' : '⏻ MOTOR OFF';
+        slider.disabled = !on;
+        slider.value = 0;
+        paintWheel(wheelNum, 0);
+
+        fetch(`/api/wheel/${wheelNum}/power`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ on }),
+        }).then(() => setConnected(true)).catch(() => setConnected(false));
+      });
     }
 
     function setupWheel(wheelNum) {
@@ -537,15 +566,10 @@
       el.textContent = ok ? 'connected' : 'connection lost';
     }
 
-    document.getElementById('stopAll').addEventListener('click', () => {
-      updateWheelUI(0, 0);
-      setNubPosition(0, 0);
-      fetch('/api/stop', { method: 'POST' })
-        .then(() => setConnected(true)).catch(() => setConnected(false));
-    });
-
     setupWheel(1);
     setupWheel(2);
+    setupWheelPower(1);
+    setupWheelPower(2);
 
     // ---- Joystick + keyboard drive ---------------------------------------
     // Both feed the same /api/drive endpoint as {x: turn, y: throttle},
@@ -732,16 +756,24 @@
     });
 
     // Volume controls the board's PCM mixer directly, so it affects every
-    // sound (effects, siren, AusAlert, TTS) equally. Live-update the label
-    // while dragging, but only push the actual amixer change on release.
+    // sound (effects, siren, AusAlert, TTS) equally. Same throttle/flush
+    // pattern as the wheel sliders: push amixer changes at SEND_INTERVAL_MS
+    // while dragging (not just on release), so you can hear it settle in
+    // as you drag instead of only finding out where it landed at the end.
     const volumeSlider  = document.getElementById('volumeSlider');
     const volumeReadout = document.getElementById('volumeReadout');
 
-    volumeSlider.addEventListener('input', () => {
-      volumeReadout.textContent = `${volumeSlider.value}%`;
-    });
-    volumeSlider.addEventListener('change', () => {
-      const percent = parseInt(volumeSlider.value, 10);
+    let volumeLastSent = 0;
+    let volumePending  = null;
+
+    function sendVolume(percent, immediate) {
+      const now = Date.now();
+      if (!immediate && now - volumeLastSent < SEND_INTERVAL_MS) {
+        volumePending = percent;
+        return;
+      }
+      volumeLastSent = now;
+      volumePending = null;
       fetch('/api/volume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -750,7 +782,21 @@
         setConnected(true);
         showSoundError(data.ok ? null : (data.error || 'volume change failed'));
       }).catch(() => setConnected(false));
+    }
+
+    volumeSlider.addEventListener('input', () => {
+      const percent = parseInt(volumeSlider.value, 10);
+      volumeReadout.textContent = `${percent}%`;
+      sendVolume(percent, false);
     });
+    volumeSlider.addEventListener('change', () => {
+      sendVolume(parseInt(volumeSlider.value, 10), true);
+    });
+
+    // Flush any throttled-away value so the final drag position isn't lost.
+    setInterval(() => {
+      if (volumePending !== null) sendVolume(volumePending, true);
+    }, SEND_INTERVAL_MS);
 
     fetch('/api/volume').then(r => r.json()).then(data => {
       if (data.ok) {

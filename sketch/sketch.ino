@@ -34,6 +34,18 @@ static int wheel1Speed = 0;
 static int wheel2Speed = 0;
 static unsigned long lastCommandMillis = 0;
 
+// Motor power: false means "don't send this servo a pulse train at all" —
+// stronger than commanding speed 0. Even a well-trimmed stop pulse still
+// gives the servo's internal position-holding loop something to chase, which
+// can leave a faint correcting buzz. No pulse at all means nothing for that
+// loop to react to.
+//
+// Starts false on both wheels: boot/reboot/redeploy shouldn't leave a robot
+// with wheels able to move before someone's actually looking at it and
+// deliberately switches it on from the web page.
+static bool wheel1Enabled = false;
+static bool wheel2Enabled = false;
+
 static unsigned int speedToPulseUs(int speed) {
     speed = constrain(speed, -100, 100);
     // 1500 - speed*5: speed=100 -> 1000 (PULSE_FWD), speed=-100 -> 2000 (PULSE_BACK)
@@ -44,16 +56,24 @@ static unsigned int speedToPulseUs(int speed) {
 // devicetree, too fast for standard servo pulses. Bit-banging the signal with
 // digitalWrite + delayMicroseconds works on any digital pin and gives us
 // microsecond-accurate control of the pulse width instead.
-static void servoFrame(int pin1, unsigned int pulse1Us, int pin2, unsigned int pulse2Us) {
-    digitalWrite(pin1, HIGH);
-    delayMicroseconds(pulse1Us);
-    digitalWrite(pin1, LOW);
+static void servoFrame(int pin1, unsigned int pulse1Us, bool enable1,
+                       int pin2, unsigned int pulse2Us, bool enable2) {
+    unsigned long consumed = 0;
 
-    digitalWrite(pin2, HIGH);
-    delayMicroseconds(pulse2Us);
-    digitalWrite(pin2, LOW);
+    if (enable1) {
+        digitalWrite(pin1, HIGH);
+        delayMicroseconds(pulse1Us);
+        digitalWrite(pin1, LOW);
+        consumed += pulse1Us;
+    }
 
-    unsigned long consumed = (unsigned long)pulse1Us + (unsigned long)pulse2Us;
+    if (enable2) {
+        digitalWrite(pin2, HIGH);
+        delayMicroseconds(pulse2Us);
+        digitalWrite(pin2, LOW);
+        consumed += pulse2Us;
+    }
+
     if (consumed < SERVO_FRAME_US) {
         delayMicroseconds(SERVO_FRAME_US - consumed);
     }
@@ -76,6 +96,16 @@ static void handle_stop() {
     lastCommandMillis = millis();
 }
 
+static void handle_set_wheel1_power(int on) {
+    wheel1Enabled = (on != 0);
+    wheel1Speed = 0;
+}
+
+static void handle_set_wheel2_power(int on) {
+    wheel2Enabled = (on != 0);
+    wheel2Speed = 0;
+}
+
 void setup() {
     pinMode(LED_BUILTIN, OUTPUT);
     pinMode(SERVO1_PIN, OUTPUT);
@@ -96,6 +126,8 @@ void setup() {
     Bridge.provide_safe("set_wheel1", handle_set_wheel1);
     Bridge.provide_safe("set_wheel2", handle_set_wheel2);
     Bridge.provide_safe("stop",       handle_stop);
+    Bridge.provide_safe("set_wheel1_power", handle_set_wheel1_power);
+    Bridge.provide_safe("set_wheel2_power", handle_set_wheel2_power);
 
     Monitor.println("Wheel control ready — waiting for commands");
 }
@@ -106,8 +138,8 @@ void loop() {
         wheel2Speed = 0;
     }
 
-    servoFrame(SERVO1_PIN, speedToPulseUs(WHEEL1_REVERSED ? -wheel1Speed : wheel1Speed),
-               SERVO2_PIN, speedToPulseUs(WHEEL2_REVERSED ? -wheel2Speed : wheel2Speed));
+    servoFrame(SERVO1_PIN, speedToPulseUs(WHEEL1_REVERSED ? -wheel1Speed : wheel1Speed), wheel1Enabled,
+               SERVO2_PIN, speedToPulseUs(WHEEL2_REVERSED ? -wheel2Speed : wheel2Speed), wheel2Enabled);
 
     static uint32_t lastBlink = 0;
     static bool blinkOn = false;

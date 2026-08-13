@@ -1,5 +1,133 @@
 # Work Log
 
+## Thu 13 Aug 2026 (yet even later)
+
+Pulled the STOP ALL button out entirely rather than continuing to patch
+it — still wasn't doing anything useful after the previous fix attempt.
+Reverted the `eStopped` latch, the shared `wheelPending` object, and
+`stopDriving()` along with it, since all three existed solely to make that
+one button behave — with it gone they were just dead machinery pretending
+to matter. Wheel sliders are back to a plain per-closure `pending`, and
+keyboard drive is back to the simpler pre-latch version.
+
+The safety net this was trying to add isn't actually missing: every wheel
+now boots powered off, both wheels already spring back to stop the instant
+you release the joystick/keys/slider, and the per-wheel ⏻ MOTOR OFF
+buttons are a real, working "make this wheel stop moving no matter what"
+— which is the thing STOP ALL was trying and failing to be, just scoped
+per-wheel instead of both at once. `POST /api/stop` and the firmware's
+`stop` Bridge handler are still there for anyone who wants to hit them
+directly (curl, a future script); only the on-page button that fronted
+them is gone.
+
+## Thu 13 Aug 2026 (yet later)
+
+Flipped both wheels' default power state to off. Up to now
+`wheel1Enabled`/`wheel2Enabled` defaulted `true` in `sketch.ino`, matching
+Python's `wheel_power` dict and the page's initial markup — meaning a
+fresh boot, a reboot, or a redeploy left both wheels immediately able to
+move the instant a command arrived, before anyone necessarily had eyes on
+the robot. Changed the defaults to `false` in all three places (firmware
+statics, `wheel_power` in `main.py`, and the power buttons/sliders'
+initial HTML/JS state) so it now always starts inert — you have to
+actively hit ⏻ MOTOR ON per wheel before it'll move at all. Nothing else
+about the power-toggle mechanism changed, just which state it starts in.
+
+## Thu 13 Aug 2026 (even later)
+
+**STOP ALL wasn't actually stopping.** The per-wheel motor power buttons
+worked fine, but the big STOP ALL button didn't reliably stop a wheel that
+was already driving. Root cause: it only ever sent one `/api/stop` and
+never told any of the *continuously* re-sending inputs to stop re-sending —
+so whichever one was active immediately undid the stop:
+
+- A wheel slider's throttled-away `pending` value (drag fast enough and a
+  value gets queued instead of sent immediately) would still get flushed a
+  few ms later by its own `setInterval`, regardless of the stop.
+- Same shape of bug for the joystick's `drivePending`.
+- Worst one: a held drive key. Its re-send loop (added earlier so holding
+  a key stays ahead of the STM32's watchdog) just kept firing on its own
+  timer — STOP ALL never touched `keyboardDriving` or `pressedKeys` at
+  all, so it looked like the button had no effect for as long as the key
+  stayed down.
+
+Fixed by having `stopAll`'s handler actually reach into all of that
+instead of just firing the one request: pulled the wheel sliders'
+per-wheel `pending` out of their closures into a shared `wheelPending`
+object so it's reachable from outside, and added a `stopDriving()` that
+clears it plus `drivePending`, `dragging`, and `keyboardDriving` in one
+place.
+
+Held keys needed one more thing beyond just clearing state, since the
+physical key hasn't actually gone anywhere: clearing `pressedKeys` and
+then letting the OS's key-repeat fire another `keydown` for that same
+still-held key would look, from `keydown`'s perspective, exactly like a
+brand new press — right back to driving again a repeat-interval later.
+Added an `eStopped` latch instead: `pressedKeys` still tracks reality, but
+while latched, `keydown`/`keyup` update the set without driving anything.
+Only clears on a genuinely fresh input — every key released and a new one
+pressed, or a new joystick `pointerdown` — not on the OS repeating a key
+you never let go of. Matches how a real e-stop should behave: stop means
+stop, not "stop until the next repeat event."
+
+**Volume slider only applied on release.** Minor one by comparison —
+dragging the volume slider only updated the on-screen label live; the
+actual `amixer`/`/api/volume` call waited for the `change` event
+(pointer-up). Made it match the wheel sliders' throttle/flush pattern
+instead: push the real volume at `SEND_INTERVAL_MS` while dragging, so you
+can hear it settle in as you go rather than only finding out where it
+landed after letting go.
+
+## Thu 13 Aug 2026 (later)
+
+First time both drive servos were actually connected and driven together
+at once (rather than one at a time) — pushed the new joystick forward and
+the robot spun in place instead. Wheel 1 was fine; wheel 2 was going
+backward relative to it. Both servos are the identical part, wired the
+same, running the same firmware, but mounted mirror-image on opposite
+sides of the chassis — the same pulse width that means "forward" on one
+side means "backward" on the other, same as a pair of shoes built from the
+same last. Nothing wrong with `mix_drive()`'s math from earlier — it was
+handing out correct forward speeds for both wheels, the servo on one side
+was just interpreting "forward" backwards.
+
+Fixed with a per-wheel reversal flag right at the point the commanded
+speed becomes a pulse width (`WHEEL1_REVERSED`/`WHEEL2_REVERSED` in
+`sketch/sketch.ino`, negating the sign going into `speedToPulseUs()`), not
+by touching `mix_drive()` or anything upstream — `wheel1Speed`/
+`wheel2Speed` themselves still mean "positive = forward" from the
+API/Python/joystick's point of view; the mirroring correction is isolated
+entirely to firmware.
+
+Separately: with the servos trimmed as well as the trim pot allows, one
+was still making a faint noise even sitting at commanded speed 0. Traced
+it to the same self-correcting behavior noted back on 26 Jul — a held
+1500us stop pulse still gives the servo's internal position-holding loop
+something to compare against, and if it's not landing *exactly* on the
+mechanically-trimmed center, it keeps nudging. Trimming the pot gets you
+close, not perfect. Added a real "motor power" toggle rather than trying
+to trim closer: `wheel1Enabled`/`wheel2Enabled` in `sketch.ino`, checked in
+`servoFrame()` — when off, that wheel's pin never gets a pulse train at
+all for the whole 20ms frame, vs. commanding speed 0 which still sends a
+(nearly-but-not-exactly) neutral pulse every frame. No pulse means nothing
+for the internal loop to react to.
+
+Explicitly *not* real power-off — the board only drives the signal line,
+the 5V rail is shared straight off the supply with no relay/MOSFET in the
+circuit (see README wiring note), so this can't cut actual voltage to the
+servo. Asked before building anything here since it's a real fork: true
+power-off would need new hardware (a MOSFET/relay switched from a spare
+GPIO), not just firmware. Went with the signal-cutoff version — no new
+parts, and it's very likely what's actually making the noise anyway.
+
+New route: `POST /api/wheel/<1|2>/power` `{on: bool}` → `Bridge.call
+set_wheel<n>_power`. Turning either direction always zeroes that wheel's
+commanded speed too (both in firmware and in the Python `wheel_speeds`
+dict), so re-enabling a wheel starts it stopped rather than resuming
+whatever it was doing before — you have to actively drive it again. Also
+added the on/off state to `GET /api/status` for completeness, even though
+nothing currently polls it.
+
 ## Thu 13 Aug 2026
 
 Added proper joystick-style drive control to the web page — up to now

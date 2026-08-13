@@ -11,6 +11,7 @@ WEB_PORT   = 8080
 STATIC_DIR = os.path.join(os.path.dirname(__file__), 'static')
 
 wheel_speeds = {1: 0, 2: 0}
+wheel_power  = {1: False, 2: False}  # matches the STM32's own power-off boot default
 
 web = Flask(__name__)
 
@@ -31,7 +32,10 @@ def health():
 
 @web.route('/api/status')
 def status():
-    return jsonify({'wheel1': wheel_speeds[1], 'wheel2': wheel_speeds[2]})
+    return jsonify({
+        'wheel1': wheel_speeds[1], 'wheel2': wheel_speeds[2],
+        'wheel1_power': wheel_power[1], 'wheel2_power': wheel_power[2],
+    })
 
 @web.route('/api/wheel/<int:wheel>', methods=['POST'])
 def set_wheel(wheel):
@@ -44,6 +48,17 @@ def set_wheel(wheel):
     Bridge.call(f'set_wheel{wheel}', speed)
     wheel_speeds[wheel] = speed
     return jsonify({'ok': True, 'wheel': wheel, 'speed': speed})
+
+@web.route('/api/wheel/<int:wheel>/power', methods=['POST'])
+def set_wheel_power(wheel):
+    if wheel not in (1, 2):
+        return jsonify({'ok': False, 'error': 'wheel must be 1 or 2'}), 400
+
+    on = bool((request.get_json(silent=True) or {}).get('on', True))
+    Bridge.call(f'set_wheel{wheel}_power', 1 if on else 0)
+    wheel_power[wheel] = on
+    wheel_speeds[wheel] = 0  # power toggle always starts that wheel stopped
+    return jsonify({'ok': True, 'wheel': wheel, 'on': on})
 
 @web.route('/api/drive', methods=['POST'])
 def drive():
