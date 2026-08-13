@@ -6,13 +6,19 @@
 
 // ── Continuous-rotation servo pulse widths (microseconds) ───────────────────────
 // Standard 50Hz hobby-servo timing: ~1500us is neutral/stop, ~1000us is full
-// speed one way, ~2000us is full speed the other way. Which physical
-// direction ends up "forward" depends on how the servo is wired/mounted —
-// swap PULSE_FWD/PULSE_BACK below if a wheel spins backwards from the sign
-// of the commanded speed.
+// speed one way, ~2000us is full speed the other way.
 #define PULSE_STOP 1500
 #define PULSE_FWD  1000
 #define PULSE_BACK 2000
+
+// Wheel 1 and wheel 2 use identical servos mounted mirrored (same board,
+// opposite side), so the same pulse width spins them opposite ways —
+// commanding both to +100 would otherwise drive one forward and one back.
+// Flip the sign going into speedToPulseUs() for whichever wheel needs it,
+// so wheel1Speed/wheel2Speed themselves stay "positive = forward" from the
+// caller's point of view.
+#define WHEEL1_REVERSED false
+#define WHEEL2_REVERSED true
 
 #define SERVO_FRAME_US 20000UL  // 50Hz frame
 
@@ -100,8 +106,8 @@ void loop() {
         wheel2Speed = 0;
     }
 
-    servoFrame(SERVO1_PIN, speedToPulseUs(wheel1Speed),
-               SERVO2_PIN, speedToPulseUs(wheel2Speed));
+    servoFrame(SERVO1_PIN, speedToPulseUs(WHEEL1_REVERSED ? -wheel1Speed : wheel1Speed),
+               SERVO2_PIN, speedToPulseUs(WHEEL2_REVERSED ? -wheel2Speed : wheel2Speed));
 
     static uint32_t lastBlink = 0;
     static bool blinkOn = false;
