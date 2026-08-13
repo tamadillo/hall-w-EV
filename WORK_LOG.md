@@ -1,5 +1,55 @@
 # Work Log
 
+## Thu 13 Aug 2026
+
+Added proper joystick-style drive control to the web page — up to now
+"driving" meant dragging two independent vertical wheel sliders, which
+works but isn't very puppy-on-a-leash. Wanted a single stick (drag, or
+`WASD`/vim `hjkl` from the keyboard) instead.
+
+Kept the mixing server-side rather than in JS: the page now posts
+`{x, y}` (turn, throttle; both -100..100) to a new `POST /api/drive`,
+and `mix_drive()` in `python/main.py` does the arcade-style tank mix
+(`wheel1 = y + x`, `wheel2 = y - x`, clamped) before relaying to the
+STM32 over Bridge, same as the existing per-wheel endpoint. One source of
+truth for the mixing math instead of duplicating it client-side; the old
+per-wheel sliders and `/api/wheel/<n>` stay as-is for direct manual trim.
+
+On-screen stick is a plain draggable div using Pointer Events
+(`setPointerCapture` on `pointerdown` so drags tracked outside the pad
+still deliver `pointermove`/`pointerup`) — works for mouse and touch with
+no extra library. Keyboard side listens for `keydown`/`keyup` on `window`,
+maps both `wasd` and `hjkl` to the same up/down/left/right set, and
+recomputes the drive vector from whichever keys are currently held (so
+e.g. forward+turn combine into one diagonal command, same as the physical
+stick would produce).
+
+Two gotchas from re-using the existing 1-second STM32 watchdog (see the
+31 Jul entry, `README.md`) for the joystick/keyboard path too:
+
+- **Holding a key isn't "holding" anything from the browser's
+  perspective.** `keydown` fires once (then maybe repeats at an
+  OS-controlled rate we don't control or trust), so without something
+  re-sending, a long forward-hold would go silent long before you let go
+  and trip the watchdog mid-drive. Fixed with a plain
+  `setInterval(..., SEND_INTERVAL_MS)` that just keeps re-sending the
+  currently-held vector — same throttle/flush pattern the wheel sliders
+  already used for drag events, just driven by a timer instead of input
+  events.
+- **`keyup` isn't guaranteed to fire.** Alt-tabbing away or clicking
+  outside the page while a drive key is held never delivers the
+  matching `keyup` — the browser just stops sending you key events at
+  all. Added a `window.addEventListener('blur', ...)` that clears every
+  held key and sends `{0, 0}` immediately, so tabbing away stops the
+  robot instead of leaving it driving until the watchdog eventually
+  catches it.
+
+Also made the manual sliders reflect the joystick/keyboard — `/api/drive`'s
+response includes the resulting `wheel1`/`wheel2`, and the page repaints
+the sliders and readouts from that, so dragging the stick (or driving with
+the keyboard) shows the right slider position instead of the two controls
+drifting out of sync.
+
 ## TODO
 
 ### plan

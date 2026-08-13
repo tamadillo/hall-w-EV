@@ -102,6 +102,35 @@
     .conn.bad  { color: var(--rust); border-color: var(--rust); }
     .conn::before { content: "● "; }
 
+    /* ---- Joystick crate ---------------------------------------------------- */
+    .joystick-pad {
+      position: relative;
+      width: 200px; height: 200px; margin: 0 auto;
+      background: var(--ink); border-radius: 50%;
+      border: 2px solid var(--steel);
+      touch-action: none;
+    }
+    .joystick-pad::before {
+      content: ""; position: absolute; inset: 12px;
+      border-radius: 50%; border: 1px dashed var(--steel);
+    }
+    .joystick-nub {
+      position: absolute; width: 64px; height: 64px;
+      left: 50%; top: 50%; margin-left: -32px; margin-top: -32px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, var(--eye), var(--amber) 70%);
+      border: 2px solid var(--ink);
+      box-shadow: 0 0 0 2px var(--sand-dark);
+      cursor: grab;
+    }
+    .joystick-nub.dragging { cursor: grabbing; }
+
+    kbd {
+      display: inline-block; font-family: var(--font-readout); font-size: 0.95rem;
+      padding: 0 6px; margin: 0 1px; border-radius: 3px; line-height: 1.5;
+      background: var(--ink); color: var(--eye); border: 1px solid var(--steel);
+    }
+
     /* ---- Wheel crate ----------------------------------------------------- */
     .crate {
       position: relative;
@@ -344,6 +373,19 @@
       <div class="conn" id="conn">connecting</div>
 
       <div class="crate">
+        <h2 class="crate-title">🕹️ Joystick Drive</h2>
+        <div class="joystick-pad" id="joystickPad">
+          <div class="joystick-nub" id="joystickNub"></div>
+        </div>
+        <p class="hint">
+          Drag the stick, or use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+          / <kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> while this page
+          has focus. Let go to stop.
+        </p>
+      </div>
+
+      <div class="crate">
+        <h2 class="crate-title">🎚️ Manual Wheel Control</h2>
         <div class="wheels">
           <div class="wheel">
             <h2>Wheel 1</h2>
@@ -429,17 +471,27 @@
       return { cls: 'stop', text: 'STOP' };
     }
 
+    function paintWheel(wheelNum, speed) {
+      const { cls, text } = describe(speed);
+      const readout = document.getElementById(`w${wheelNum}-readout`);
+      readout.className = `readout ${cls}`;
+      readout.textContent = text;
+    }
+
+    // Reflects the sliders/readouts to match whatever the joystick or
+    // keyboard just drove — sliders, joystick, and keys all steer the same
+    // two wheels, so keep every control in visual sync with the last speed.
+    function updateWheelUI(speed1, speed2) {
+      document.getElementById('w1').value = speed1;
+      document.getElementById('w2').value = speed2;
+      paintWheel(1, speed1);
+      paintWheel(2, speed2);
+    }
+
     function setupWheel(wheelNum) {
       const slider  = document.getElementById(`w${wheelNum}`);
-      const readout = document.getElementById(`w${wheelNum}-readout`);
       let lastSent = 0;
       let pending  = null;
-
-      function paint(speed) {
-        const { cls, text } = describe(speed);
-        readout.className = `readout ${cls}`;
-        readout.textContent = text;
-      }
 
       function send(speed, immediate) {
         const now = Date.now();
@@ -458,13 +510,13 @@
 
       slider.addEventListener('input', () => {
         const speed = parseInt(slider.value, 10);
-        paint(speed);
+        paintWheel(wheelNum, speed);
         send(speed, false);
       });
 
       const release = () => {
         slider.value = 0;
-        paint(0);
+        paintWheel(wheelNum, 0);
         send(0, true);
       };
       slider.addEventListener('pointerup', release);
@@ -486,18 +538,153 @@
     }
 
     document.getElementById('stopAll').addEventListener('click', () => {
-      document.getElementById('w1').value = 0;
-      document.getElementById('w2').value = 0;
-      document.getElementById('w1-readout').className = 'readout stop';
-      document.getElementById('w1-readout').textContent = 'STOP';
-      document.getElementById('w2-readout').className = 'readout stop';
-      document.getElementById('w2-readout').textContent = 'STOP';
+      updateWheelUI(0, 0);
+      setNubPosition(0, 0);
       fetch('/api/stop', { method: 'POST' })
         .then(() => setConnected(true)).catch(() => setConnected(false));
     });
 
     setupWheel(1);
     setupWheel(2);
+
+    // ---- Joystick + keyboard drive ---------------------------------------
+    // Both feed the same /api/drive endpoint as {x: turn, y: throttle},
+    // each -100..100 — the backend does the arcade mixing into wheel1/wheel2.
+
+    const JOY_RADIUS = 68; // px the nub center can travel from the pad center
+    const joystickPad = document.getElementById('joystickPad');
+    const joystickNub = document.getElementById('joystickNub');
+
+    let driveLastSent = 0;
+    let drivePending  = null;
+
+    function sendDrive(x, y, immediate) {
+      const now = Date.now();
+      if (!immediate && now - driveLastSent < SEND_INTERVAL_MS) {
+        drivePending = { x, y };
+        return;
+      }
+      driveLastSent = now;
+      drivePending = null;
+      fetch('/api/drive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ x, y }),
+      }).then(r => r.json()).then(data => {
+        setConnected(true);
+        if (data.ok) updateWheelUI(data.wheel1, data.wheel2);
+      }).catch(() => setConnected(false));
+    }
+
+    // Flush any throttled-away value so the last stick/key position isn't lost.
+    setInterval(() => {
+      if (drivePending !== null) sendDrive(drivePending.x, drivePending.y, true);
+    }, SEND_INTERVAL_MS);
+
+    function setNubPosition(x, y) {
+      const px = (x / 100) * JOY_RADIUS;
+      const py = (-y / 100) * JOY_RADIUS; // +y (forward) moves the nub up on screen
+      joystickNub.style.transform = `translate(${px}px, ${py}px)`;
+    }
+
+    function drive(x, y, immediate) {
+      x = Math.max(-100, Math.min(100, Math.round(x)));
+      y = Math.max(-100, Math.min(100, Math.round(y)));
+      setNubPosition(x, y);
+      sendDrive(x, y, immediate);
+    }
+
+    // -- Pointer/touch drag -------------------------------------------------
+    let dragging = false;
+
+    function pointerToXY(e) {
+      const rect = joystickPad.getBoundingClientRect();
+      const dx = e.clientX - (rect.left + rect.width / 2);
+      const dy = e.clientY - (rect.top + rect.height / 2);
+      const dist = Math.hypot(dx, dy) || 1;
+      const scale = Math.min(1, JOY_RADIUS / dist);
+      return [(dx * scale / JOY_RADIUS) * 100, (-dy * scale / JOY_RADIUS) * 100];
+    }
+
+    joystickPad.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      joystickNub.classList.add('dragging');
+      joystickPad.setPointerCapture(e.pointerId);
+      drive(...pointerToXY(e), false);
+    });
+    joystickPad.addEventListener('pointermove', (e) => {
+      if (dragging) drive(...pointerToXY(e), false);
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      joystickNub.classList.remove('dragging');
+      drive(0, 0, true);
+    };
+    joystickPad.addEventListener('pointerup', endDrag);
+    joystickPad.addEventListener('pointercancel', endDrag);
+
+    // -- WASD / VIM (hjkl) keyboard drive ------------------------------------
+    const KEY_MAP = {
+      w: 'up', k: 'up',
+      s: 'down', j: 'down',
+      a: 'left', h: 'left',
+      d: 'right', l: 'right',
+    };
+    const pressedKeys   = new Set();
+    let   keyboardDriving = false;
+
+    function isTypingTarget(el) {
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+    }
+
+    function keyboardVector() {
+      let x = 0, y = 0;
+      if (pressedKeys.has('up'))    y += 100;
+      if (pressedKeys.has('down'))  y -= 100;
+      if (pressedKeys.has('left'))  x -= 100;
+      if (pressedKeys.has('right')) x += 100;
+      return [x, y];
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (isTypingTarget(document.activeElement)) return;
+      const dir = KEY_MAP[e.key.toLowerCase()];
+      if (!dir || pressedKeys.has(dir)) return;
+      e.preventDefault();
+      pressedKeys.add(dir);
+      keyboardDriving = true;
+      drive(...keyboardVector(), false);
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const dir = KEY_MAP[e.key.toLowerCase()];
+      if (!dir) return;
+      pressedKeys.delete(dir);
+      if (pressedKeys.size === 0) {
+        keyboardDriving = false;
+        drive(0, 0, true);
+      } else {
+        drive(...keyboardVector(), false);
+      }
+    });
+
+    // Losing focus (alt-tab, clicking elsewhere) can eat a keyup — don't
+    // leave a wheel spinning because the browser never told us the key let go.
+    window.addEventListener('blur', () => {
+      if (pressedKeys.size === 0) return;
+      pressedKeys.clear();
+      keyboardDriving = false;
+      drive(0, 0, true);
+    });
+
+    // Re-send while a key is held: OS key-repeat rate is inconsistent (and
+    // some platforms don't repeat modifiers-free keys the same way), so a
+    // steady interval is what actually keeps the wheel above the STM32's
+    // 1-second no-command watchdog (see README) for as long as you hold it.
+    setInterval(() => {
+      if (keyboardDriving) drive(...keyboardVector(), false);
+    }, SEND_INTERVAL_MS);
 
     function showSoundError(message) {
       const el = document.getElementById('soundError');

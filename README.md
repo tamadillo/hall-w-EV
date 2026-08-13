@@ -13,13 +13,21 @@ Blog [https://tamadillo.github.io/hall-w-EV/](https://tamadillo.github.io/hall-w
 `arduino-app-cli`) driving the two continuous-rotation drive servos on the
 STM32 (M33F) real-time core — Post 1 of the plan below.
 
-The Python side serves a web page (default port 8080) with a joystick-style
-vertical slider per wheel: drag up for forward, down for backward, release
-to spring back to stop, plus a STOP ALL button. Each slider posts a speed
-(-100..100) to the Flask app, which relays it to the STM32 over the Bridge
-RPC. The STM32 side runs a 1-second watchdog — if no command arrives for
-either wheel in that window (page closed, wifi dropped, etc.) both wheels
-are forced to stop.
+The Python side serves a web page (default port 8080). The primary control
+is an on-screen joystick — drag it, or drive with `WASD` / vim-style `hjkl`
+(forward/back/turn) once the page has focus. The stick posts `{x, y}`
+(each -100..100, turn and throttle) to `POST /api/drive`, which does the
+arcade-style mixing (`wheel1 = y + x`, `wheel2 = y - x`, both clamped) and
+relays the result to the STM32 over the Bridge RPC — see `mix_drive()` in
+`python/main.py`. Releasing the stick or every key sends `{0, 0}` and
+springs back to stop. There's also a vertical slider per wheel below the
+joystick for direct manual trim (drag up for forward, down for backward,
+release to spring back to stop, posting straight to `POST
+/api/wheel/<1|2>`), plus a STOP ALL button. The STM32 side runs a 1-second
+watchdog — if no command arrives for either wheel in that window (page
+closed, wifi dropped, etc.) both wheels are forced to stop; the keyboard
+control re-sends on an interval while a key is held specifically to stay
+under that window.
 
 Wiring: wheel 1 servo signal → D9, wheel 2 servo signal → D10. Both servos
 share the board's 5V/GND rails; for anything beyond a bench test, power them

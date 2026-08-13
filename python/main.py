@@ -14,6 +14,13 @@ wheel_speeds = {1: 0, 2: 0}
 
 web = Flask(__name__)
 
+def mix_drive(x, y):
+    """Arcade-style mixing: x = turn (-100 left .. 100 right), y = throttle
+    (-100 back .. 100 fwd). Returns (wheel1, wheel2), each clamped -100..100."""
+    x = max(-100, min(100, int(x)))
+    y = max(-100, min(100, int(y)))
+    return max(-100, min(100, y + x)), max(-100, min(100, y - x))
+
 @web.route('/')
 def index():
     return send_from_directory(STATIC_DIR, 'index.html')
@@ -37,6 +44,19 @@ def set_wheel(wheel):
     Bridge.call(f'set_wheel{wheel}', speed)
     wheel_speeds[wheel] = speed
     return jsonify({'ok': True, 'wheel': wheel, 'speed': speed})
+
+@web.route('/api/drive', methods=['POST'])
+def drive():
+    data = request.get_json(silent=True) or {}
+    x = data.get('x', 0)
+    y = data.get('y', 0)
+    speed1, speed2 = mix_drive(x, y)
+
+    Bridge.call('set_wheel1', speed1)
+    Bridge.call('set_wheel2', speed2)
+    wheel_speeds[1] = speed1
+    wheel_speeds[2] = speed2
+    return jsonify({'ok': True, 'wheel1': speed1, 'wheel2': speed2})
 
 @web.route('/api/stop', methods=['POST'])
 def stop_all():
