@@ -1,5 +1,38 @@
 # Work Log
 
+## Sun 16 Aug 2026 (mini-moves)
+
+Chase-ball worked end to end (detection, decay, boxes, the lot) but drove
+way too aggressively — continuous proportional control reacting to every
+single detection message meant it just kept correcting speed/heading in
+real time all the way in, no braking distance, so it regularly overshot
+the ball outright.
+
+Switched from "react continuously" to "nudge, stop, look again": each
+detection now triggers one `MOVE_DURATION_SEC` (0.3s) burst at a much
+lower capped speed (`MAX_THROTTLE` 50→35, `TURN_GAIN` 70→50), then an
+explicit `Bridge.call('stop')`, then an `ASSESS_PAUSE_SEC` (0.5s) pause
+before another detection is allowed to trigger the next move. Small step,
+stop, let the camera get a fresh un-blurred read, decide the next move
+from that — not a running correction loop.
+
+Didn't need to build a cooldown/state-machine to get the "ignore
+detections that arrive mid-move" part — `VideoObjectDetection` already
+debounces re-entrant calls per label with its own internal lock (confirmed
+by rereading `_execute_handler` in the SDK source: a new "sports ball"
+detection arriving while the previous handler for that label is still
+running just gets silently skipped, not queued). So the handler just
+`time.sleep()`s through the move+pause window itself, and the SDK's own
+lock does the rest — no new plumbing.
+
+One knock-on fix: `STALE_SEC` (governs the "tracking" status flickering to
+"searching") was 1.0s, but the move+pause cycle is 0.8s — too close for
+comfort, would've shown "searching" between every mini-move even while
+genuinely still chasing. Bumped to 1.5s for headroom. Actual safety is
+unaffected either way — the explicit `Bridge.call('stop')` after each
+burst already stops the wheels for real, `STALE_SEC` only ever governed
+what the status page displays.
+
 ## Fri 14 Aug 2026 (chase ball)
 
 Asked for object recognition + autonomous drive-towards-it — specifically

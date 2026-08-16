@@ -15,14 +15,27 @@ than opening a second connection to the same USB device — Camera claims its
 physical device on construction, so two independent Camera("usb:0", ...)
 instances for the same webcam would fail outright.
 
-Steering is simple proportional control, recomputed on every detection:
-  - turn: how far the ball's bounding-box center is from the frame's
-    horizontal center (left/right of frame -> turn that way).
-  - throttle: how small the bounding box still is relative to the frame
-    (small/far -> drive forward; box height approaching TARGET_SIZE_RATIO of
-    the frame height -> ease off and stop, "close enough").
-Both get combined by the same drive_mix.mix_drive() the joystick uses, then
-sent straight over Bridge — same wheel commands, different source.
+Steering is simple proportional control — turn from how far the ball's
+bounding-box center is from the frame's horizontal center, throttle from how
+small the bounding box still is relative to the frame (small/far -> drive
+forward; box height approaching TARGET_SIZE_RATIO of the frame height ->
+ease off, "close enough"). Both get combined by the same
+drive_mix.mix_drive() the joystick uses, then sent straight over Bridge —
+same wheel commands, different source.
+
+Driving is a *pulse*, not a continuous stream: each detection triggers one
+short MOVE_DURATION_SEC burst, then an explicit stop, then an
+ASSESS_PAUSE_SEC pause before acting on another detection — nudge, stop,
+let the camera settle, size up the *next* move from a fresh read. Reacting
+to every single detection message continuously (the first version of this)
+turned out to way overshoot: proportional-with-no-braking-distance chases
+the ball right past itself. The pause is enforced by just sleeping inside
+the detection callback — VideoObjectDetection already debounces re-entrant
+calls per label with its own internal lock (a "sports ball" detection
+arriving while this handler is still running is silently skipped, not
+queued), so blocking here for the move+pause duration is what turns "act on
+every frame" into "act, then ignore everything until ready for the next
+decision," with no extra state machine of our own needed.
 
 No explicit "ball lost" handling here: when the ball leaves the frame, this
 module simply stops being called and stops sending wheel commands. The
@@ -51,10 +64,15 @@ from drive_mix import mix_drive
 TARGET_LABEL      = "sports ball"
 CONFIDENCE        = 0.3   # brick's own default while we're still confirming detection works at all;
                           # raise back up once "sports ball" is reliably firing, to cut jittery false positives
-TURN_GAIN         = 70    # ball at the frame edge -> +-70 turn, not a full +-100 pivot
-MAX_THROTTLE      = 50    # capped well under 100 - this is driving itself, no human watching the road
+TURN_GAIN         = 50    # ball at the frame edge -> +-50 turn, not a full +-100 pivot
+MAX_THROTTLE      = 35    # capped low - this is a mini-move (see MOVE_DURATION_SEC), not a run at it
 TARGET_SIZE_RATIO = 0.5   # bbox height reaching half the frame height counts as "close enough, stop"
-STALE_SEC         = 1.0   # matches the STM32 watchdog window - see docstring above
+MOVE_DURATION_SEC = 0.3   # how long one mini-move burst runs before stopping
+ASSESS_PAUSE_SEC  = 0.5   # settle time after stopping - let the camera get a fresh, un-blurred read
+                          # before the next detection is allowed to trigger another move
+STALE_SEC         = 1.5   # "tracking" display freshness window - must comfortably exceed one full
+                          # move+pause cycle (0.8s above) or the status would flicker to "searching"
+                          # between every mini-move even while actively chasing
 DECAY_SEC         = 3.0   # how long a seen object's box/list entry lingers, fading out, after it was
                           # last actually detected — per-frame confidence is naturally noisy (sensor
                           # noise/JPEG artifacts shift things enough to tip a class across the confidence
@@ -121,6 +139,17 @@ def _on_ball_detected(detection):
     _last_wheel2     = speed2
     _last_confidence = detection.get('confidence')
     _last_bbox       = bbox
+
+    # One mini-move, then stop and hold this handler for the assess pause —
+    # see the module docstring for why blocking here (rather than returning
+    # immediately) is what makes this a pulse instead of a continuous chase.
+    time.sleep(MOVE_DURATION_SEC)
+
+    Bridge.call('stop')
+    _last_wheel1 = 0
+    _last_wheel2 = 0
+
+    time.sleep(ASSESS_PAUSE_SEC)
 
 
 def _on_any_detected(detections):

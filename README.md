@@ -108,15 +108,24 @@ webcam would fail outright. `camera.get_camera()` hands out the exact same
 instance the live feed above already uses, so both features share one
 connection to the one webcam instead of fighting over it.
 
-Steering is plain proportional control, recomputed on every detection:
-turn comes from how far the ball's bounding-box center sits from the
-frame's horizontal center; throttle comes from how small the box still is
-relative to the frame (small/far → drive forward, box height approaching
-half the frame height → ease off, "close enough"). Both numbers go through
-the exact same `drive_mix.mix_drive()` the joystick uses — one mixing
-function, shared by every way of driving this robot, human or otherwise.
-Throttle is capped well under full speed (`MAX_THROTTLE`), since this is
-driving itself with nothing watching for obstacles.
+Steering itself is plain proportional control — turn from how far the
+ball's bounding-box center sits from the frame's horizontal center,
+throttle from how small the box still is relative to the frame (small/far
+→ drive forward, box height approaching half the frame height → ease off,
+"close enough"), both going through the exact same `drive_mix.mix_drive()`
+the joystick uses. But driving itself is a **pulse, not a continuous
+stream**: each detection triggers one short `MOVE_DURATION_SEC` burst, an
+explicit stop, then an `ASSESS_PAUSE_SEC` pause before another detection is
+allowed to trigger the next move. Reacting to every single detection
+message continuously (the first version of this) overshot badly —
+proportional control with no braking distance just chases the ball right
+past itself. The pause is enforced with a plain `time.sleep()` inside the
+detection callback: `VideoObjectDetection` already debounces re-entrant
+calls per label with its own internal lock (a "sports ball" detection
+arriving while the handler is still running is silently skipped, not
+queued), so blocking there for the move+pause duration is what turns "act
+on every frame" into "act, then ignore everything until ready to decide
+again" — no extra state machine needed.
 
 No explicit "lost the ball" handling was needed: when the ball leaves the
 frame, `vision.py` simply stops being called and stops sending wheel
@@ -126,17 +135,27 @@ moments later. While CHASE is on, the joystick/keyboard/manual sliders are
 disabled client-side so nothing else fights it for control; the ⏻ MOTOR
 buttons still work as an independent override regardless of what's driving.
 
-**Not yet run against real hardware** — same honest caveat as the camera
-feature above, written straight from Arduino's documented `VideoObjectDetection`
-API. One specific unknown worth calling out: `VideoObjectDetection` is
-constructed on a background thread (so a slow/absent camera can't block
-the wheel and sound APIs from coming up, matching `camera.py`'s own
-approach), which means it may not exist yet at the exact moment
-`App.run()` is called at the bottom of `main.py`. If chasing never
-triggers in testing despite a ball clearly in frame, that ordering is the
-first thing to check — moving `VideoObjectDetection`'s construction to
-happen synchronously before `App.run()`, accepting the startup delay, is
-the fallback.
+The page also draws a box for *every* object seen recently (not just the
+ball) — bright for the chase target, dull grey for everything else, both
+fading out over a few seconds rather than hard-cutting the instant one
+frame doesn't reconfirm them (per-frame confidence is naturally noisy —
+sensor/JPEG noise shifts things enough to tip a class across the threshold
+frame to frame even on a static scene). A "recently seen" chip list below
+the status line shows the same thing as text. Note the pretrained model
+can't be restricted to only detect balls — it's a fixed 80-class COCO head
+with no class-filter option, so it always runs full inference; we just only
+*act* on the "sports ball" class.
+
+**Confirmed working against real hardware.** First real test surfaced
+exactly the risk flagged below when this was still untested:
+`VideoObjectDetection` is constructed on a background thread (so a
+slow/absent camera can't block the wheel and sound APIs from coming up),
+and the model-runner sidecar sat waiting for a connection that never came —
+its `@brick.execute` loops (`camera_loop()`/`object_detection_loop()`)
+were never scheduled by `App.run()`, since the brick didn't exist yet when
+`App.run()` started. Fixed by just running those two loops ourselves in
+plain daemon threads right after `det.start()`, bypassing that scheduling
+question entirely.
 
 ## Sound system
 
