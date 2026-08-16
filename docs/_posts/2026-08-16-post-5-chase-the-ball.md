@@ -1,20 +1,14 @@
 ---
 layout: post
 title:  "Post 5 - Teaching it to chase a tennis ball"
-date:   2026-08-14 21:30:00 +1000
+date:   2026-08-16 22:30:00 +1000
 categories: [post, vision, autonomy]
 ---
 
 Hi again, it's [Hambreros][github-hambreros] and [Tamadillo][github-tamadillo].
-Last post [gave it eyes][post-4-camera]. This one gives it something to do
-with them: point a tennis ball at it and the robot drives itself towards it,
-no hands.
-
-Not what the original plan said Post 5 would be, incidentally — that had
-three options queued up (better telemetry, voice commands, or hallway
-corner-mapping), all safely scoped for "down to the wire." Chasing a ball
-around with a camera and a pretrained neural network wasn't one of them.
-Worth it anyway.
+Last post [gave it eyes][e14-post-4-camera]. This one gives it something to do
+with them: place a tennis ball 🎾 in front of it and the robot drives itself
+towards it, no hands.
 
 ## What we've actually built
 
@@ -51,7 +45,7 @@ model_by_boards:
       model: yolox-object-detection
 ```
 
-`unoq` — this exact board. Not a VENTUNO-only NPU thing, unlike the neural
+`UNO Q` — this exact board. Not a VENTUNO-only NPU thing, unlike the neural
 TTS detour a couple posts back. Genuinely usable here.
 
 ## No training required — just check the label list
@@ -84,7 +78,7 @@ detector.start()
 
 `video_objectdetection` wants its own `Camera` to forward frames to the
 detection sidecar. We already have one open, for [last post's live
-feed][post-4-camera]. Tried to hand-wave past this and it immediately
+feed][e14-post-4-camera]. Tried to hand-wave past this and it immediately
 mattered: `Camera` claims its physical device the moment it's constructed
 — there's an actual registry in the framework's own source specifically so
 auto-selection doesn't grab something already in use — so a second,
@@ -111,6 +105,10 @@ it.
 No path planning, no PID tuning, nothing fancy — just "how far off-center
 is it" and "how big is it," recomputed fresh on every detection message:
 
+> PID - Proportional Kp, Integral Ki, and Derivative Kd, only recently saw this
+> video from Electronoobs and it looks complicated
+> https://www.youtube.com/watch?v=JFTJ2SS4xyA
+
 ```python
 def _steer_towards(bbox):
     x1, y1, x2, y2 = bbox
@@ -128,50 +126,55 @@ def _steer_towards(bbox):
 ```
 
 `turn`/`throttle` go through the exact same `mix_drive()` the joystick
-posts through from [two posts ago][post-3-joystick] — one function, one
+posts through from [two posts ago][e14-post-3-joystick] — one function, one
 place that knows how a turn+throttle pair becomes two wheel speeds,
 whether a human or a neural network produced them. `MAX_THROTTLE` is
 capped well under full speed on purpose — this thing drives itself with
 nothing watching for obstacles, no reason to let it move at joystick
 speeds.
 
+## What actually broke on real hardware
+
+First real test went nowhere: `App.run()` never scheduled
+`VideoObjectDetection`'s background loops, since the brick got built (on
+its own thread, after `App.run()` had already started) too late for the
+scheduler to notice — confirmed by the sidecar sitting there waiting for a
+connection that never came. Fixed by just running those two loops
+ourselves in plain daemon threads instead.
+
+## Seeing what it's actually seeing
+
+Once frames were flowing, the ball's box kept flickering against other
+objects (a bed, a cup) even on a dead-static scene — turned out to be real
+per-frame confidence noise, not a "one object at a time" limitation (it's
+a genuine multi-object detector, and no, it can't be restricted to only
+look for balls — fixed 80-class model, no filter option). Fix: draw a box
+for everything it sees, not just the ball, and fade them out over a few
+seconds instead of hard-cutting the instant one frame doesn't reconfirm
+them.
+
 ## The "lost the ball" behavior that didn't need writing
 
-Tempting to add a timeout: "if the ball hasn't been seen in N seconds,
-explicitly stop." Didn't, because [Post 1][post-1-wheels]'s STM32 watchdog
-already does this for free. When the ball leaves frame, our detection
-callback simply stops getting called — no explicit signal, just silence —
-so `vision.py` stops sending wheel commands. The same 1-second
-no-command watchdog that already turns "wifi dropped" into "robot stops"
-turns "ball wandered off" into the exact same thing, with zero new code.
-Same trick as the joystick's held-key watchdog interval a couple posts
-back, just from the other direction: there, we had to keep sending to
-stay ahead of it; here, we get to just... not, and let it do the job.
+Didn't need a lost-ball timeout — [Post 1][e14-post-1-wheels]'s STM32
+watchdog already stops the wheels when commands stop arriving, same as a
+dropped wifi connection, for free.
 
-## What we're not sure about yet
+## It worked — and then drove straight past the ball
 
-Being honest instead of declaring victory: **none of this has touched the
-real board yet.** Every line here is written straight from Arduino's
-documented API, the same as the camera post before it.
+Reacting to every single detection message overshot the ball almost every
+time — no braking distance. Fixed by pulsing instead: one short move,
+stop, pause, then decide again from a fresh look — and `VideoObjectDetection`'s
+own per-label lock already discards anything that arrives mid-pause, so no
+new state machine was needed to make that stick.
 
-One specific thing worth watching for, more subtle than "does it work at
-all": `VideoObjectDetection` gets constructed on a background thread in
-`vision.py`, deliberately — same reasoning as `camera.py`'s own approach,
-so a slow or missing camera can't block the wheel and sound APIs from
-coming up. That means it might not exist yet at the exact moment
-`App.run()` is called at the bottom of `main.py`. Whether brick instances
-created *after* `App.run()` starts still get picked up by its scheduler
-isn't something we could verify without the framework's own source in
-front of us. If chasing never triggers despite a ball clearly sitting in
-frame, that ordering is suspect number one — building `VideoObjectDetection`
-synchronously before `App.run()`, and just accepting whatever startup
-delay that costs, is the fallback.
+<video width="740" controls>
+  <source src="/hall-w-EV/assets/20260816_hall-w-EV-chase-ball.mp4" type="video/mp4">
+  Your browser does not support the video tag.
+</video>
 
 ## What's next
 
-That's the plan's five posts, technically — just not in the shape the plan
-originally described. Next real step is the obvious one: `mise run upload`,
-find a tennis ball, and go watch whether any of this actually works.
+Well that's kind of it. Thrilled at how far we got to an actual auto driving EV.
 
 ## The codes
 
@@ -183,6 +186,6 @@ find a tennis ball, and go watch whether any of this actually works.
 [github-tamadillo]: https://github.com/tamadillo
 [gh-app-bricks]: https://github.com/arduino/app-bricks-py
 [gh-models-list]: https://github.com/arduino/app-bricks-py/blob/main/models/models-list.yaml
-[post-1-wheels]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57131/hall-w-ev-post-1---the-wheels-are-turning-mostly
-[post-3-joystick]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57174/hall-w-ev---post-3---joystick-control
-[post-4-camera]: /hall-w-EV/post/camera/web-control/2026/08/14/post-4-live-camera-feed.html
+[e14-post-1-wheels]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57131/hall-w-ev-post-1---the-wheels-are-turning-mostly
+[e14-post-3-joystick]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57174/hall-w-ev---post-3---joystick-control
+[e14-post-4-camera]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57184/hall-w-ev---post-4---giving-it-eyes
