@@ -18,7 +18,7 @@ leash. Point the robot somewhere without needing to be in the room with it.
 
 ## Checking what the framework already gives you
 
-Same move as the [TTS detour][post-2-voice]: before writing any camera code,
+Same move as the [TTS detour][e14-post-2-voice]: before writing any camera code,
 went and read [arduino/app-bricks-py][gh-app-bricks] to see what Arduino
 already ships. Turned out `app_peripherals/camera` is a whole unified
 abstraction — one `Camera` class covering CSI, USB (V4L), IP, and even
@@ -39,13 +39,6 @@ with zero extra install, betting `Camera` is too — no new brick, no sidecar
 container, just a normal peripheral call from our own code. The only actual
 new dependency is `opencv-python-headless`, for turning each frame into a
 JPEG.
-
-While in there, also found `video_objectdetection` — Arduino's own
-object-detection brick — and its `brick_config.yaml` lists `model_by_boards:
-unoq: yolox-object-detection`. Worth remembering for later: unlike the
-neural TTS brick, this one isn't VENTUNO-only, so real on-device object
-detection is a genuine option on this exact board when we want it. Not
-today though — the ask was just get a picture on the page.
 
 ## The dumbest frontend that works
 
@@ -114,31 +107,16 @@ def camera_stream():
 `mjpeg_frames()` itself is a small generator wrapping `Camera.stream()`,
 JPEG-encoding (`cv2.imencode`) each frame as it comes.
 
-## What we didn't build (yet)
-
-Two things deliberately left out rather than gold-plated in:
-
-- **No retry after the first failed start.** If the camera isn't found at
-  boot, that's it until the process restarts — no periodic re-attempt.
-  Fine for "plug it in before you turn it on," not fine if you want
-  hot-plug support later.
-- **No fan-out for multiple viewers.** Each request to `/api/camera/stream`
-  pulls its own frames straight off the camera independently. Totally fine
-  for one browser tab; two tabs open at once would just be two independent
-  capture loops fighting over the same camera lock rather than sharing one
-  feed. A shared frame buffer would be the fix if that ever actually comes
-  up.
-
-Also worth flagging honestly: this is written straight from the documented
-`Camera` API, same as the rest of this post — not yet tested against the
-real board and a real webcam. Next step is the same as every other feature
-in this project: `mise run upload`, then actually go look at the page.
+<video width="740" controls>
+  <source src="/hall-w-EV/assets/20260816_hall-w-EV-w-camera.mp4" type="video/mp4">
+  Your browser does not support the video tag.
+</video>
 
 ## What's next
 
 Camera's on, joystick works — next logical step is doing something with the
 two together: point-and-drive, or finally trying that on-device object
-detection now that we know `unoq` actually supports it.
+detection now that we know `UNO Q` supports in it's demo bricks.
 
 ## The codes
 
@@ -149,5 +127,5 @@ detection now that we know `unoq` actually supports it.
 [github-hambreros]: https://github.com/hambreros
 [github-tamadillo]: https://github.com/tamadillo
 [gh-app-bricks]: https://github.com/arduino/app-bricks-py
-[post-2-voice]: /hall-w-EV/post/sound/docker/tts/2026/08/13/post-2-giving-the-robot-a-voice.html
 [e14-post-3-joystick]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57174/hall-w-ev---post-3---joystick-control
+[e14-post-2-voice]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57173/hall-w-ev---post-2---giving-the-robot-a-voice

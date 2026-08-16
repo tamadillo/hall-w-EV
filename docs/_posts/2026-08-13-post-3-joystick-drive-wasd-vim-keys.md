@@ -6,14 +6,14 @@ categories: [post, web-control, ui]
 ---
 
 Hi again, it's [Hambreros][github-hambreros] and [Tamadillo][github-tamadillo].
-Last post the robot [learned to make noise][post-2-voice]. This one is smaller
+Last post the robot [learned to make noise][e14-post-2-voice]. This one is smaller
 but makes the whole thing way more fun to actually drive: a real joystick —
 drag it with a mouse or thumb, or just use `WASD` / vim-style `hjkl` on a
 keyboard — instead of wrestling two separate wheel sliders at once.
 
 ## What we've actually built
 
-Since [Post 1][post-1-wheels], driving meant dragging **two** independent
+Since [Post 1][e14-post-1-wheels], driving meant dragging **two** independent
 vertical sliders. Well actually up till now we haven't connected both servos but
  yeay a slider per wheel like driving a tank, and how do you even control 2
 controls with 1 mouse? So the control page now has:
@@ -95,7 +95,7 @@ back), it's a one-line change, not a rethink of the mixing.
 
 With the direction sorted, one servo was still making a faint noise even
 sitting at commanded speed 0 — the same self-correcting buzz [Post
-1][post-1-wheels] first ran into, just quieter now that both servos are
+1][e14-post-1-wheels] first ran into, just quieter now that both servos are
 trimmed better. Trimming the pot gets you close to the servo's true
 center, not exactly onto it, and a held 1500us "stop" pulse still gives
 the servo's internal position-holding loop a target to compare itself
@@ -140,7 +140,7 @@ on its own even though the key's still very much held down.
 Turns out `keydown` fires once per press, and after that the browser's own
 key-repeat kicks in — which is inconsistent across OSes, has a noticeable
 initial delay, and isn't something we should be relying on for "keep the
-motor running." Worse: [Post 1][post-1-wheels] built a 1-second watchdog
+motor running." Worse: [Post 1][14-post-1-wheels] built a 1-second watchdog
 into the STM32 side specifically so a dropped connection stops the wheels
 instead of leaving them spinning — and a `keydown` that fires once and then
 goes quiet for a while looks exactly like a dropped connection to that
@@ -201,5 +201,5 @@ phone" post the original plan promised.
 
 [github-hambreros]: https://github.com/hambreros
 [github-tamadillo]: https://github.com/tamadillo
-[post-1-wheels]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57131/hall-w-ev-post-1---the-wheels-are-turning-mostly
-[post-2-voice]: /hall-w-EV/post/sound/docker/tts/2026/08/13/post-2-giving-the-robot-a-voice.html
+[e14-post-1-wheels]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57131/hall-w-ev-post-1---the-wheels-are-turning-mostly
+[e14-post-2-voice]: https://community.element14.com/challenges-projects/design-challenges/ez-ev-challenge/f/forum/57173/hall-w-ev---post-2---giving-the-robot-a-voice
