@@ -3,3 +3,4 @@ icon: 🛞
 ports: [8080]
 bricks:
   - local:espeak_tts
+  - arduino:video_object_detection

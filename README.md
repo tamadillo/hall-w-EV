@@ -89,10 +89,54 @@ out to multiple simultaneous viewers — each request to the stream route
 pulls its own frames straight off the camera, which is fine for one
 browser tab looking at it and would need a shared frame buffer for more.
 
-Arduino's own `video_objectdetection` app-brick supports this exact board
-(`model_by_boards: unoq: yolox-object-detection` — unlike the neural TTS
-brick, this one isn't VENTUNO-only), so real on-device object detection is
-a real option later. For now this is just the picture.
+## Autonomous: Chase Ball
+
+The page also has a 🎾 CHASE toggle (`python/vision.py`) that drives the
+robot towards a detected object with no human steering at all, using
+Arduino's official `video_objectdetection` app-brick (`arduino:video_object_detection`
+in `app.yaml`) — a pretrained YOLOX-Nano/COCO model running in its own
+sidecar container, streaming detections back over WebSocket. This board
+(`unoq`) has its own supported model variant, unlike the neural TTS brick
+which was VENTUNO-only. The pretrained model's label list includes `"sports
+ball"` verbatim (see Arduino's `models-list.yaml`), so a tennis ball needs
+no custom training at all — just chase that stock COCO class.
+
+`VideoObjectDetection(camera=...)` accepts an existing `Camera` instance
+rather than opening its own — since `Camera` claims its physical USB device
+on construction, a second independent `Camera("usb:0", ...)` for the same
+webcam would fail outright. `camera.get_camera()` hands out the exact same
+instance the live feed above already uses, so both features share one
+connection to the one webcam instead of fighting over it.
+
+Steering is plain proportional control, recomputed on every detection:
+turn comes from how far the ball's bounding-box center sits from the
+frame's horizontal center; throttle comes from how small the box still is
+relative to the frame (small/far → drive forward, box height approaching
+half the frame height → ease off, "close enough"). Both numbers go through
+the exact same `drive_mix.mix_drive()` the joystick uses — one mixing
+function, shared by every way of driving this robot, human or otherwise.
+Throttle is capped well under full speed (`MAX_THROTTLE`), since this is
+driving itself with nothing watching for obstacles.
+
+No explicit "lost the ball" handling was needed: when the ball leaves the
+frame, `vision.py` simply stops being called and stops sending wheel
+commands — the STM32's existing 1-second no-command watchdog (the same one
+that already covers a dropped wifi connection) stops the wheels on its own
+moments later. While CHASE is on, the joystick/keyboard/manual sliders are
+disabled client-side so nothing else fights it for control; the ⏻ MOTOR
+buttons still work as an independent override regardless of what's driving.
+
+**Not yet run against real hardware** — same honest caveat as the camera
+feature above, written straight from Arduino's documented `VideoObjectDetection`
+API. One specific unknown worth calling out: `VideoObjectDetection` is
+constructed on a background thread (so a slow/absent camera can't block
+the wheel and sound APIs from coming up, matching `camera.py`'s own
+approach), which means it may not exist yet at the exact moment
+`App.run()` is called at the bottom of `main.py`. If chasing never
+triggers in testing despite a ball clearly in frame, that ordering is the
+first thing to check — moving `VideoObjectDetection`'s construction to
+happen synchronously before `App.run()`, accepting the startup delay, is
+the fallback.
 
 ## Sound system
 

@@ -103,10 +103,44 @@
     .conn::before { content: "● "; }
 
     /* ---- Camera crate ------------------------------------------------------ */
+    .camera-wrap { position: relative; }
     .camera-feed {
       display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
       border-radius: 6px; border: 2px solid var(--ink); background: var(--ink);
     }
+    .bbox-layer { position: absolute; inset: 0; pointer-events: none; }
+    .bbox-box {
+      position: absolute; border: 3px solid var(--steel); border-radius: 4px;
+      box-shadow: 0 0 0 1px var(--ink);
+    }
+    .bbox-box::before {
+      content: attr(data-label);
+      position: absolute; left: -3px; bottom: 100%;
+      background: var(--steel); color: var(--sand);
+      font-family: var(--font-readout); font-size: 0.9rem; line-height: 1.4;
+      padding: 0 6px; border-radius: 3px; white-space: nowrap;
+    }
+    .bbox-box.target { border-color: var(--eye); }
+    .bbox-box.target::before { background: var(--eye); color: var(--ink); }
+
+    /* ---- Chase Ball crate --------------------------------------------------- */
+    .chase-status {
+      display: block; width: 100%; margin-top: 10px; box-sizing: border-box;
+      font-family: var(--font-readout); font-size: 1.05rem; letter-spacing: 0.5px;
+      padding: 3px 10px; border-radius: 3px; border: 1px solid var(--steel);
+      background: var(--ink); color: var(--sand-dark);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .chase-status.tracking  { color: var(--solar); border-color: var(--solar); }
+    .chase-status.searching { color: var(--amber); border-color: var(--amber); }
+
+    .seen-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .seen-chip {
+      font-family: var(--font-readout); font-size: 0.95rem; letter-spacing: 0.5px;
+      padding: 2px 8px; border-radius: 3px; border: 1px solid var(--steel);
+      background: var(--ink); color: var(--sand-dark);
+    }
+    .seen-chip.target { border-color: var(--eye); color: var(--eye); }
 
     /* ---- Joystick crate ---------------------------------------------------- */
     .joystick-pad {
@@ -116,6 +150,7 @@
       border: 2px solid var(--steel);
       touch-action: none;
     }
+    .joystick-pad.disabled { opacity: 0.4; pointer-events: none; }
     .joystick-pad::before {
       content: ""; position: absolute; inset: 12px;
       border-radius: 50%; border: 1px dashed var(--steel);
@@ -377,8 +412,23 @@
 
       <div class="crate">
         <h2 class="crate-title">📷 Camera</h2>
-        <img class="camera-feed" id="cameraFeed" src="/api/camera/stream" alt="Live camera feed">
+        <div class="camera-wrap">
+          <img class="camera-feed" id="cameraFeed" src="/api/camera/stream" alt="Live camera feed">
+          <div class="bbox-layer" id="bboxLayer"></div>
+        </div>
         <div class="sound-error" id="cameraError" hidden></div>
+      </div>
+
+      <div class="crate">
+        <h2 class="crate-title">🎾 Autonomous: Chase Ball</h2>
+        <button class="power-btn off" id="chaseBtn">🎾 CHASE: OFF</button>
+        <div class="chase-status" id="chaseStatus">off</div>
+        <div class="seen-list" id="seenList"></div>
+        <p class="hint">
+          Looks for a "sports ball" (tennis balls included) via on-device
+          object detection and drives towards it. Manual controls below are
+          disabled while this is on.
+        </p>
       </div>
 
       <div class="crate">
@@ -583,8 +633,10 @@
     // Only fires up if that request fails (no camera, still starting up,
     // etc.) — then we hide the broken-image icon and ask the status route
     // for the actual reason instead of leaving a cryptic broken image.
-    const cameraFeed  = document.getElementById('cameraFeed');
-    const cameraError = document.getElementById('cameraError');
+    const cameraFeed    = document.getElementById('cameraFeed');
+    const cameraError   = document.getElementById('cameraError');
+    const bboxLayer     = document.getElementById('bboxLayer');
+    let   cameraResolution = [640, 480]; // updated below once /api/camera/status responds
 
     cameraFeed.addEventListener('error', () => {
       cameraFeed.style.display = 'none';
@@ -596,6 +648,64 @@
         cameraError.textContent = 'camera stream unavailable';
       });
     });
+
+    fetch('/api/camera/status').then(r => r.json()).then(data => {
+      if (data.resolution) cameraResolution = data.resolution;
+    }).catch(() => {});
+
+    // Keep in sync with vision.py's DECAY_SEC — how long a seen object's box
+    // lingers, fading out, after it was last actually detected. Per-frame
+    // confidence is naturally noisy (sensor noise/JPEG artifacts shift
+    // things enough to tip a class across the threshold frame to frame even
+    // on a static scene), so a hard on/off flickers distractingly; fading
+    // instead smooths that into "seen recently" rather than "gone".
+    const DECAY_SEC = 3.0;
+
+    function fadeOpacity(ageSec) {
+      return Math.max(0.15, 1 - ageSec / DECAY_SEC);
+    }
+
+    // Draws a fading box for every recently-detected object, not just the
+    // chase target — dull grey for everything else, bright for whichever
+    // label matches data.label (the ball). The <img>'s aspect-ratio (4:3)
+    // matches the camera's own resolution exactly, so the display is a
+    // uniform scale of the source frame — no cropping-offset math needed,
+    // just scale x/y by however much bigger the rendered image is than the
+    // source.
+    function updateBboxLayer(detections, targetLabel) {
+      bboxLayer.innerHTML = '';
+      if (!detections || detections.length === 0) return;
+
+      const scaleX = cameraFeed.clientWidth / cameraResolution[0];
+      const scaleY = cameraFeed.clientHeight / cameraResolution[1];
+
+      detections.forEach(d => {
+        const [x1, y1, x2, y2] = d.bbox;
+        const box = document.createElement('div');
+        box.className = 'bbox-box' + (d.label === targetLabel ? ' target' : '');
+        box.style.left    = `${x1 * scaleX}px`;
+        box.style.top     = `${y1 * scaleY}px`;
+        box.style.width   = `${(x2 - x1) * scaleX}px`;
+        box.style.height  = `${(y2 - y1) * scaleY}px`;
+        box.style.opacity = fadeOpacity(d.age_sec);
+        box.dataset.label = `${d.label} ${Math.round(d.confidence * 100)}%`;
+        bboxLayer.appendChild(box);
+      });
+    }
+
+    // Same detections list, rendered as chips below the status box instead
+    // of on top of the video — a running "what has it seen lately" record,
+    // also fading with age rather than disappearing outright.
+    function updateSeenList(detections, targetLabel) {
+      seenList.innerHTML = '';
+      (detections || []).forEach(d => {
+        const chip = document.createElement('span');
+        chip.className = 'seen-chip' + (d.label === targetLabel ? ' target' : '');
+        chip.style.opacity = fadeOpacity(d.age_sec);
+        chip.textContent = `${d.label} ${Math.round(d.confidence * 100)}%`;
+        seenList.appendChild(chip);
+      });
+    }
 
     setupWheel(1);
     setupWheel(2);
@@ -643,6 +753,7 @@
     }
 
     function drive(x, y, immediate) {
+      if (chaseEnabled) return; // autonomous mode owns the wheels right now
       x = Math.max(-100, Math.min(100, Math.round(x)));
       y = Math.max(-100, Math.min(100, Math.round(y)));
       setNubPosition(x, y);
@@ -740,6 +851,89 @@
     setInterval(() => {
       if (keyboardDriving) drive(...keyboardVector(), false);
     }, SEND_INTERVAL_MS);
+
+    // ---- Autonomous: Chase Ball --------------------------------------------
+    // While chase is on, vision.py drives the wheels directly from object
+    // detections — the joystick/keyboard/manual sliders are locked out (see
+    // the chaseEnabled check in drive(), and the disabling below) so nothing
+    // fights it for control. Polls /api/vision/status to mirror whatever
+    // it's doing back onto the same wheel UI the manual controls use.
+
+    let chaseEnabled = false;
+
+    const chaseBtn    = document.getElementById('chaseBtn');
+    const chaseStatus = document.getElementById('chaseStatus');
+    const seenList    = document.getElementById('seenList');
+
+    function setManualControlsEnabled(enabled) {
+      joystickPad.classList.toggle('disabled', !enabled);
+      [1, 2].forEach(n => {
+        // Don't override a wheel that's individually powered off.
+        document.getElementById(`w${n}`).disabled = !enabled || !wheelPower[n];
+      });
+    }
+
+    chaseBtn.addEventListener('click', () => {
+      const on = !chaseEnabled;
+      fetch('/api/vision/chase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on }),
+      }).then(r => r.json()).then(data => {
+        setConnected(true);
+        chaseEnabled = data.on;
+        chaseBtn.className = `power-btn ${chaseEnabled ? 'on' : 'off'}`;
+        chaseBtn.textContent = chaseEnabled ? '🎾 CHASE: ON' : '🎾 CHASE: OFF';
+        setManualControlsEnabled(!chaseEnabled);
+        if (!chaseEnabled) {
+          updateWheelUI(0, 0);
+          setNubPosition(0, 0);
+        }
+      }).catch(() => setConnected(false));
+    });
+
+    // Debugging aid for "why is it stuck on SEARCHING": null forever means
+    // no detection message has ever arrived at all — that's the
+    // sidecar/pipeline itself, not the ball, the confidence threshold, or
+    // lighting. (What it *has* seen recently, ball or not, is the seen-list
+    // below instead of crammed into this one line.)
+    function describeLastSeen(data) {
+      if (data.detections.length === 0 && data.last_seen_age_sec == null) {
+        return ' (no detections at all yet — check the sidecar container)';
+      }
+      return '';
+    }
+
+    setInterval(() => {
+      fetch('/api/vision/status').then(r => r.json()).then(data => {
+        setConnected(true);
+        if (!data.ok) {
+          chaseStatus.className = 'chase-status';
+          chaseStatus.textContent = data.error || 'unavailable';
+          updateBboxLayer([]);
+          updateSeenList([]);
+          return;
+        }
+        if (!data.chase_enabled) {
+          chaseStatus.className = 'chase-status';
+          chaseStatus.textContent = 'off';
+          updateBboxLayer([]);
+          updateSeenList([]);
+          return;
+        }
+        updateBboxLayer(data.detections, data.label);
+        updateSeenList(data.detections, data.label);
+        if (data.tracking) {
+          chaseStatus.className = 'chase-status tracking';
+          chaseStatus.textContent = `tracking (${Math.round(data.confidence * 100)}%)`;
+          updateWheelUI(data.wheel1, data.wheel2);
+        } else {
+          chaseStatus.className = 'chase-status searching';
+          chaseStatus.textContent = 'searching…' + describeLastSeen(data);
+          updateWheelUI(0, 0);
+        }
+      }).catch(() => setConnected(false));
+    }, 300);
 
     function showSoundError(message) {
       const el = document.getElementById('soundError');

@@ -7,6 +7,8 @@ from arduino.app_utils import App, Bridge
 
 import camera
 import sounds
+import vision
+from drive_mix import mix_drive
 
 WEB_PORT   = 8080
 STATIC_DIR = os.path.join(os.path.dirname(__file__), 'static')
@@ -15,13 +17,6 @@ wheel_speeds = {1: 0, 2: 0}
 wheel_power  = {1: False, 2: False}  # matches the STM32's own power-off boot default
 
 web = Flask(__name__)
-
-def mix_drive(x, y):
-    """Arcade-style mixing: x = turn (-100 left .. 100 right), y = throttle
-    (-100 back .. 100 fwd). Returns (wheel1, wheel2), each clamped -100..100."""
-    x = max(-100, min(100, int(x)))
-    y = max(-100, min(100, int(y)))
-    return max(-100, min(100, y + x)), max(-100, min(100, y - x))
 
 @web.route('/')
 def index():
@@ -86,7 +81,7 @@ def stop_all():
 @web.route('/api/camera/status')
 def camera_status():
     ok, error = camera.status()
-    return jsonify({'ok': ok, 'error': error})
+    return jsonify({'ok': ok, 'error': error, 'resolution': list(camera.RESOLUTION)})
 
 @web.route('/api/camera/stream')
 def camera_stream():
@@ -94,6 +89,20 @@ def camera_stream():
     if not ok:
         return jsonify({'ok': False, 'error': error}), 503
     return Response(camera.mjpeg_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+# ── Vision (autonomous ball-chasing via on-device object detection) ────────
+
+@web.route('/api/vision/status')
+def vision_status():
+    return jsonify(vision.status())
+
+@web.route('/api/vision/chase', methods=['POST'])
+def vision_chase():
+    on = bool((request.get_json(silent=True) or {}).get('on', True))
+    vision.set_chase_enabled(on)
+    wheel_speeds[1] = 0
+    wheel_speeds[2] = 0
+    return jsonify({'ok': True, 'on': on})
 
 # ── Sound system (played on this Linux side, over a USB speaker) ────────────
 

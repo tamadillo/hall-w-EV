@@ -1,5 +1,79 @@
 # Work Log
 
+## Fri 14 Aug 2026 (chase ball)
+
+Asked for object recognition + autonomous drive-towards-it — specifically
+a tennis ball. Went looking in [arduino/app-bricks-py][gh-app-bricks] for
+whatever face/object-detection bricks already exist (there's a whole
+family: `gesture_recognition`, `mood_detector`, `image_classification`,
+`object_detection`, `video_objectdetection`, `visual_anomaly_detection`,
+...). `video_objectdetection` is the one that fits: continuous detection
+off a live camera stream, callbacks per label with confidence + bounding
+box, and its `brick_config.yaml` lists `model_by_boards: unoq:
+yolox-object-detection` — a pretrained YOLOX-Nano model that runs on this
+exact board, not a VENTUNO-only NPU thing like neural TTS was. Checked the
+model's actual label list before assuming anything (`models/models-list.yaml`
+in the same repo) — it includes `"sports ball"` verbatim, a real COCO
+class. So: no custom Edge Impulse training needed, just register a
+callback for a class that's already in the stock model.
+
+**Camera contention.** `video_objectdetection` needs its own `Camera` to
+forward frames to the detection sidecar. Our own live-stream feature
+(previous entry) already has one open on `usb:0`. `Camera` claims its
+physical device on construction — confirmed in `app_peripherals/camera`'s
+source, a registry (`_camera_registry`) exists specifically so
+auto-selection doesn't double-claim a device — so a second independent
+`Camera("usb:0", ...)` would fail outright, not just contend for
+bandwidth. Good thing `VideoObjectDetection(camera=...)` accepts an
+existing instance instead of always making its own. Added
+`camera.get_camera()` — blocks on a `threading.Event` until `camera.py`'s
+own startup attempt settles, then hands back the shared instance (or
+`None` if it never came up) — so `vision.py` reuses the exact same webcam
+connection instead of opening a second one.
+
+**Extracted `mix_drive()`** out of `main.py` into its own `drive_mix.py`.
+Autonomous driving needs the same turn/throttle → wheel1/wheel2 arcade mix
+the joystick uses, and `vision.py` importing it straight from `main.py`
+would've made `main.py` → `vision.py` → `main.py` a genuine circular
+import. One small pure-function module, no logic duplicated between manual
+and autonomous driving.
+
+**Steering** is plain proportional control in `vision.py`, recomputed on
+every detection message (not just once per debounce window — needed
+continuous position updates for anything resembling smooth tracking, not
+"announce once when seen"): turn from how far the bounding box's center is
+from the frame's horizontal center, throttle from how small the box still
+is relative to the frame (closing in on `TARGET_SIZE_RATIO` of the frame
+height means "close enough, stop"). Both numbers go through the exact same
+`mix_drive()` the joystick posts through — one function, one place that
+knows how turn+throttle become two wheel speeds, same principle as the
+joystick post from two days ago.
+
+**Didn't build a "ball lost" timeout.** Tempting to add one, but the
+STM32's existing 1-second no-command watchdog already does exactly this
+for free: when the ball leaves frame, our detection callback just stops
+firing, so `vision.py` stops sending wheel commands, and the watchdog
+already built for "wifi dropped" stops the wheels moments later. Same
+safety net, no new code.
+
+**Real, unverified risk worth flagging clearly (not burying in a comment):**
+`VideoObjectDetection` gets constructed on a background thread in
+`vision.py` (mirroring `camera.py`'s own "don't block the other APIs on
+flaky USB hardware" approach) — meaning it might not exist yet at the
+exact moment `main.py`'s `App.run()` call at the bottom actually runs.
+Unclear, without seeing the `@brick`/`App.run()` scheduler's actual
+source, whether brick instances created *after* `App.run()` starts still
+get their `@brick.execute` loops picked up. If chasing never triggers
+despite a ball obviously in frame, this ordering is suspect #1 — the fix
+would be constructing `VideoObjectDetection` synchronously before
+`App.run()`, accepting whatever startup delay that costs.
+
+**Also not yet tested at all against the real board** — same as every
+"written from the docs" entry before it. `mise run upload`, plug in
+something round, then go find out.
+
+[gh-app-bricks]: https://github.com/arduino/app-bricks-py
+
 ## Thu 13 Aug 2026 (camera)
 
 Added a first cut of live camera streaming — a USB webcam is now plugged
