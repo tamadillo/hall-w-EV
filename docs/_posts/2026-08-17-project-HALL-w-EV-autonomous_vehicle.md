@@ -1,7 +1,7 @@
 ---
 layout: post
 title:  "Project HALL-w-EV - Autonomous vehicle"
-date:   2026-08-16 19:00:00 +1000
+date:   2026-08-16 23:00:00 +1000
 categories: [post, project]
 ---
 
@@ -10,6 +10,8 @@ out to have a bit of fun creating an autonomous vehicle with not much more than
 an UNO Q and a few bits of wire. There wasn't much hard core electronics in
 wiring up 2 servos, but there was a bunch of code we had to figure out to make
 it work.
+
+![](/hall-w-EV/assets/hall-w-EV-header-image.jpg)
 
 ## What we set out to do
 

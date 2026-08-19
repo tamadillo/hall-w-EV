@@ -4,3 +4,9 @@
 
 layout: home
 ---
+
+<img
+  src="/hall-w-EV/assets/hall-w-EV-header-image.jpg"
+  alt="The Hall-w-EV and it's web control interface"
+  style="width: 732px; border-radius: 4px; border: 2px solid var(--rust-dark);">
+
