@@ -20,10 +20,10 @@ layout: home
     <div class="crew-avatar crew-avatar-flip">
       <div class="flip-disk">
         <div class="flip-face flip-face-front">
-          <img src="/hall-w-EV/assets/hambreros_profile.jpg" alt="Hambreros">
+          <img src="/hall-w-EV/assets/hambreros_profile_glasses.jpg" alt="Hambreros">
         </div>
         <div class="flip-face flip-face-back">
-          <img src="/hall-w-EV/assets/hambreros_proifle_el-passo.jpg" alt="Hambreros in El Paso">
+          <img src="/hall-w-EV/assets/hambreros_profile_el-passo_glasses.jpg" alt="Hambreros in El Paso">
         </div>
       </div>
     </div>
