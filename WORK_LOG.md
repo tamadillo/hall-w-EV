@@ -1,5 +1,191 @@
 # Work Log
 
+## Thu 27 Aug 2026 (CDPR planning)
+
+Spent the day picking a project for Arduino's [VENTUNO Q RoadTest][e14-ventuno-roadtest]
+before the kit even exists on our desk — enrolment's open, kit doesn't ship
+until after selection, so this is all paper design for now.
+
+**First idea, killed fast: number-plate scanner on the house.** Camera
+watching the street, OCR the plates, build a database of who passes and
+when, maybe extend to WiFi/phone MAC sniffing. Dropped for two separate
+reasons, not one. First, it's a bad fit for what this RoadTest is actually
+testing — the board's whole pitch is the STM32 handling real-time
+deterministic actuation next to the Linux/Qualcomm side doing AI, and a
+static plate-reading camera never touches the MCU at all, no motors,
+nothing real-time. Second, and the one that actually mattered: logging
+neighbours' plates into a database that predicts who's coming past, and
+fingerprinting passing phones on top of that, is persistent tracking of
+people who never opted in, published under our names on a public forum.
+The WiFi/phone extension in particular doesn't survive in any form.
+
+**Second option, shelved not killed: an off-the-shelf robotic arm.**
+Looked at MeArm-style acrylic 4-DOF kits (~$15-55, SG90 servos,
+screw-together, no printing), metal 6-DOF kits off AliExpress/DFRobot with
+MG996R servos (~$60-120), Hiwonder's xArm 1S (~$260, bus servos with
+position feedback, its own controller board), and Arduino's own Braccio
+bundle (~$305, official shield, plugs straight into the UNO header this
+board carries). All genuinely workable, all "on brand" for what Arduino's
+own example list suggests (vision-guided robotic arm). Parking this as a
+fallback rather than the pick — a jointed arm is the obvious submission,
+and obvious means it's probably what most other applicants send in too.
+
+**Where the actual idea came from: three old problems from Dad's
+mechatronics degree.** He described three things people used to struggle
+with: (1) drawing a diagonal line with two independent actuators — naively
+moving axis-then-axis draws an L, not a diagonal, both need to move on a
+synchronized velocity profile; (2) long, light arm links flexing under
+acceleration and ringing after a fast stop; (3) three servos pulling
+in/out on all-thread to position a point in 3D space by triangulating off
+the three line lengths.
+
+**Chose #3 — a cable-driven parallel robot (CDPR).** Three winches on
+threaded/braided line, anchored at three known points, positioning an end
+effector by trilateration off the three line lengths. Picked it over the
+arm options because it quietly solves #1 for free — tracing any smooth
+path in 3D needs the exact same synchronized multi-axis timing as the
+diagonal-line problem, just three winches instead of two — and it
+sidesteps #2 by construction, since a taut line doesn't flex the way a
+cantilevered arm link does. It's also the most buildable of everything
+considered without a 3D printer: winches, spool, line, three anchor
+points, a light end effector — no jointed linkages, no machined arm
+segments. And it's a more novel positioning mechanism than a jointed arm
+for a RoadTest submission, while still giving the vision (Linux/MPU side,
+reusing the ball-chase object-detection code) → real-time coordinated
+motion (STM32 side) split the application explicitly asks us to evaluate.
+
+**The math — 2D case first, generalizes straight to 3D.** For a 2-cable
+plotter, anchors at A=(0,0) and B=(d,0), cable lengths a and b (from
+step-counting), unknown position (x,y):
+
+```
+x² + y²       = a²      (distance from A)
+(x-d)² + y²   = b²      (distance from B)
+```
+
+Subtract to cancel the y² term:
+
+```
+x = (d² + a² - b²) / (2d)
+y = ±√(a² - x²)
+```
+
+sign picked by "always hangs below the anchor bar." Checked with numbers:
+d=1000mm, a=700mm, b=750mm → x≈463.75mm, y≈−524.3mm. For control you
+actually run it the other way round — target (x,y) → a=√(x²+y²),
+b=√((x-d)²+y²) → step counts — with both motors on a matched velocity
+profile so the pen actually travels straight instead of one cable
+finishing first. Same subtract-two-distance-equations trick extends
+directly to three anchors/three unknowns for the full 3D case —
+trilateration instead of bilateration, one more equation, nothing
+conceptually new.
+
+**Open mechanical problems, not solved yet:**
+- Spool radius isn't constant — length-per-step drifts as line winds on,
+  and breaks outright if wraps stack into a second layer. Plan for v1: a
+  small single-layer spool (a drilled-out craft bobbin, no printing),
+  travel range kept short enough to never stack. Level-wind or capstan
+  drive later if that's not enough.
+- Line: braided Dyneema/Spectra fishing line, not steel (kinks, fatigues
+  and snaps at the spool attachment after repeated wind cycles) or nylon
+  mono (stretches too much under tension for position accuracy).
+- How much line is out isn't cosmetic — it's literally the controller's
+  input state, not a display value. Default plan is step-counting from a
+  homed reference (one microswitch per winch), same cheap-deterministic-
+  safety-primitive instinct as the wheel bot's 1-second watchdog. Known
+  failure mode: steppers skip steps silently under a snag or overload,
+  zero feedback. Upgrade path if that shows up in testing: a rotary
+  encoder on a fixed-diameter idler pulley in the line path, which
+  decouples the length measurement from the spool's changing radius and
+  catches skipped steps as a side effect.
+
+**Motors: what we have vs. where we'll go.** Current steppers are geared
+~1:64 (almost certainly 28BYJ-48 + ULN2003 boards, same as every starter
+kit). Two problems specific to this build: the gearbox backlash eats
+several degrees of motor rotation on every direction reversal before the
+spool actually moves, which directly corrupts step-counted length
+tracking — and this build reverses direction constantly, unlike the slow
+one-directional dial motion these were designed for. Also capped around 15
+RPM output, so cable feed speed is low regardless of spool size.
+
+When that becomes the bottleneck: bipolar NEMA17 steppers, no internal
+gearbox, direct drive onto the spool, on a TMC2209 driver rather than
+basic A4988/DRV8825 — quieter microstepping, and StallGuard gives a cheap
+way to detect an actual stall (snag, hard stop) without adding a separate
+encoder, a partial answer to the length-tracking failure mode above. If
+torque's short, add a GT2 timing belt reduction, not another gearbox —
+belt has effectively zero backlash properly tensioned, a gearbox
+reintroduces exactly the problem being escaped.
+
+Stretch goal for a genuinely high-speed version later: brushless motors
+with closed-loop FOC (SimpleFOC-class driver + magnetic shaft encoder per
+motor, gimbal-style outrunner BLDC), each winch's tight commutation loop
+handled locally by its own small driver board, VENTUNO Q's MCU just
+dispatching setpoints over CAN-FD — a board feature nothing else we've
+planned actually uses. New problems that only show up at that speed,
+flagged now rather than discovered later: cables can only pull, so an
+aggressive stop can produce momentary slack then a snap back to tension;
+post-stop oscillation in the end effector, same shape as Dad's arm-flex
+problem and the same fix (S-curve acceleration profiles, not sudden
+trapezoidal stops); and the watchdog pattern from the wheel bot matters
+more here, not less — a comms hiccup while a BLDC is spinning fast near a
+taut line is a real hazard, not a non-event. A closed-loop stepper (NEMA17
++ integrated encoder, same step/dir interface) is a sane middle step
+before committing to full BLDC/FOC.
+
+Nothing built yet — kit hasn't shipped, this is all planning ahead of
+RoadTest selection.
+
+[e14-ventuno-roadtest]: https://community.element14.com/products/roadtest/rt/roadtests/728/test-ai-contolled-robotics-actuation-on-the-arduino-ventuno-q
+
+- [https://hangprinter.org/](
+  https://hangprinter.org/)
+- [https://github.com/siddharthumakarthikeyan/Cable-Driven-Parallel-Robots-CDPR-Modelling](
+  https://github.com/siddharthumakarthikeyan/Cable-Driven-Parallel-Robots-CDPR-Modelling)
+
+- **A Three-Actuator Cable-Driven Parallel Robot** with a Rectangular Workspace
+  - Laboratoire de robotique de l'université Laval / Laval University Robotics
+  Laboratory
+
+  [![
+    A Three-Actuator Cable-Driven Parallel Robot with a Rectangular Workspace -
+    Laboratoire de robotique de l'université Laval / Laval University Robotics
+    Laboratory
+  ](http://img.youtube.com/vi/qmGK_-rO6Ds/0.jpg)](https://youtu.be/qmGK_-rO6Ds)
+
+- **Cable Driven Parallel Robot with Arduino UNO - Nathan Haskins**
+
+  [![
+    Cable Driven Parallel Robot with Arduino UNO - Nathan Haskins
+  ](http://img.youtube.com/vi/iXp_B68nBKM/0.jpg)](https://youtu.be/iXp_B68nBKM)
+
+- **A Cable-Driven Parallel Robot with Full-Circle End-Effector Rotations** -
+  Stéphane Caro
+
+  [![
+    A Cable-Driven Parallel Robot with Full-Circle End-Effector Rotations -
+    Stéphane Caro
+  ](http://img.youtube.com/vi/973bx4llC_0/0.jpg)](https://youtu.be/973bx4llC_0)
+
+- **Cable Driven Parallel Robot - Max Palay**
+
+  [![
+    Cable Driven Parallel Robot - Max Palay
+  ](http://img.youtube.com/vi/D8p1OpyHBt0/0.jpg)](https://youtu.be/D8p1OpyHBt0)
+
+- **Cable-Driven Parallel Robots**, theoretical challenges and industrial
+  applications - I-RIM Istituto di Robotica e Macchine Intelligenti
+
+  [![
+    NXT cable-driven parallel robot - Jacques Gangloff
+  ](http://img.youtube.com/vi/YAYxv8pr6Zo/0.jpg)](https://youtu.be/YAYxv8pr6Zo)
+
+- **NXT cable-driven parallel robot - Jacques Gangloff**
+
+  [![
+    NXT cable-driven parallel robot - Jacques Gangloff
+  ](http://img.youtube.com/vi/AyS-iQT4CTI/0.jpg)](https://youtu.be/AyS-iQT4CTI)
+
 ## Sun 16 Aug 2026 (mini-moves)
 
 Chase-ball worked end to end (detection, decay, boxes, the lot) but drove
